@@ -49,21 +49,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   tokenRef.current = session?.token ?? null;
 
   const handleUnauthorized = useCallback(() => {
-    setSession((prev) => {
-      if (!prev) return null;
-      writeStoredSession(null);
-      setSessionNotice('Your session expired. Sign in again to resume live monitoring.');
-      logger.info('Session cleared after 401 response');
-      return null;
+    if (!tokenRef.current) {
+      return;
+    }
+    tokenRef.current = null;
+    writeStoredSession(null);
+    setSession(null);
+    setSessionNotice('Your session expired. Sign in again to resume live monitoring.');
+    logger.info('Session cleared after 401 response');
+  }, []);
+
+  const unauthorizedRef = useRef(handleUnauthorized);
+  unauthorizedRef.current = handleUnauthorized;
+
+  const configureSync = useCallback(() => {
+    configureApiAuth({
+      getToken: () => tokenRef.current,
+      onUnauthorized: () => unauthorizedRef.current(),
     });
   }, []);
 
+  // Wire auth provider synchronously before child components run initial effects.
+  const configuredRef = useRef(false);
+  if (!configuredRef.current) {
+    configuredRef.current = true;
+    configureSync();
+  }
+
   useEffect(() => {
-    configureApiAuth({
-      getToken: () => tokenRef.current,
-      onUnauthorized: handleUnauthorized,
-    });
-  }, [handleUnauthorized]);
+    configureSync();
+  }, [configureSync]);
 
   const login = useCallback(async (credentials: LoginRequest) => {
     const response = await loginRequest(credentials);
