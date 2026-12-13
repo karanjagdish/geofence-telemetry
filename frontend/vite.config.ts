@@ -20,6 +20,7 @@ export default defineConfig({
     globals: true,
     environment: 'jsdom',
     setupFiles: ['./src/testSetup.ts'],
+    exclude: ['node_modules/**', 'dist/**', 'e2e/**'],
     css: {
       modules: {
         classNameStrategy: 'non-scoped',
