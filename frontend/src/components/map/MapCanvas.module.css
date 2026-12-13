@@ -1,0 +1,134 @@
+.viewport {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  height: 100%;
+  min-height: 420px;
+  overflow: hidden;
+  background-color: var(--bg-app);
+}
+
+.canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  cursor: grab;
+}
+
+.canvas:active {
+  cursor: grabbing;
+}
+
+.controls {
+  position: absolute;
+  right: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.panPad {
+  display: grid;
+  grid-template-columns: repeat(3, 34px);
+  grid-template-rows: repeat(3, 34px);
+  gap: 2px;
+}
+
+.panUp {
+  grid-column: 2;
+  grid-row: 1;
+}
+
+.panLeft {
+  grid-column: 1;
+  grid-row: 2;
+}
+
+.panReset {
+  grid-column: 2;
+  grid-row: 2;
+}
+
+.panRight {
+  grid-column: 3;
+  grid-row: 2;
+}
+
+.panDown {
+  grid-column: 2;
+  grid-row: 3;
+}
+
+.zoomGroup {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.controlBtn {
+  width: 34px;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-md);
+}
+
+.controlBtn:hover {
+  background-color: var(--bg-hover);
+  border-color: var(--border-strong);
+}
+
+.legend {
+  position: absolute;
+  left: var(--space-4);
+  bottom: var(--space-4);
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--bg-scrim);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.legendItem {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.swatchNormal {
+  background-color: var(--accent-primary);
+}
+
+.swatchBreach {
+  background-color: var(--status-danger);
+}
+
+.swatchRestricted {
+  background-color: var(--status-danger-bg);
+  border: 1px solid var(--status-danger);
+}
+
+.swatchAdvisory {
+  background-color: var(--status-warn-bg);
+  border: 1px solid var(--status-warn);
+}

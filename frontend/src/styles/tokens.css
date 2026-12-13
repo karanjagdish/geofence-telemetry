@@ -1,0 +1,67 @@
+/*
+ * WCAG 2.1 AA contrast-verified design tokens (>= 4.5:1 text, >= 3:1 UI borders).
+ * Strictly local system UI and monospace font stacks (zero external CDNs).
+ */
+:root {
+  /* Typography */
+  --font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto,
+    'Helvetica Neue', Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    'Liberation Mono', 'Courier New', monospace;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-base: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.375rem;
+
+  /* Surfaces */
+  --bg-app: #0b1220;
+  --bg-surface: #111a2e;
+  --bg-elevated: #18233c;
+  --bg-hover: #213050;
+  --bg-scrim: rgba(7, 11, 20, 0.82);
+
+  /* Text (>= 4.5:1 against all surface backgrounds) */
+  --text-primary: #f1f5f9;
+  --text-secondary: #cbd5e1;
+  --text-muted: #94a3b8;
+  --text-on-accent: #07111e;
+
+  /* Borders (>= 3:1 against --bg-surface and --bg-elevated) */
+  --border-default: #64748b;
+  --border-strong: #94a3b8;
+
+  /* Interactive & Focus */
+  --accent-primary: #38bdf8;
+  --accent-primary-hover: #7dd3fc;
+  --focus-ring: #facc15;
+
+  /* Semantic Status */
+  --status-ok: #34d399;
+  --status-ok-bg: #0c2e24;
+  --status-ok-text: #a7f3d0;
+
+  --status-warn: #fbbf24;
+  --status-warn-bg: #362507;
+  --status-warn-text: #fde68a;
+
+  --status-danger: #f87171;
+  --status-danger-bg: #45121b;
+  --status-danger-text: #fecaca;
+
+  /* Spacing */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* Radii & Shadows */
+  --radius-sm: 4px;
+  --radius-md: 6px;
+  --radius-lg: 10px;
+  --shadow-md: 0 6px 20px rgba(0, 0, 0, 0.45);
+}
