@@ -82,6 +82,10 @@ export function configureApiAuth(options: {
   unauthorizedHandler = options.onUnauthorized;
 }
 
+export function notifyUnauthorized(): void {
+  unauthorizedHandler?.();
+}
+
 export interface RequestOptions {
   method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
   body?: unknown;
