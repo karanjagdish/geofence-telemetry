@@ -1,0 +1,19 @@
+# Local assessment brief, raw zip, and deploy-time secrets
+docs/candidate-material/
+*Space42*
+*space42*
+*.pdf
+seed-users.sample.json
+**/users.json
+.env
+.env.*
+!.env.example
+
+# Local AI mistake scratchpad (keep out of git; summarize into README.md)
+AI_MISTAKES.md
+
+# Offline build outputs (upload to GitHub v1.1.0 Release, not git history)
+dist-bundle/
+*.tar
+*.tar.gz
+.DS_Store
