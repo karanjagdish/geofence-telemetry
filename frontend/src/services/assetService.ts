@@ -7,6 +7,7 @@ import type {
 import { apiRequest } from './apiClient';
 import {
   isMockModeEnabled,
+  mockGetAsset,
   mockGetAssetTrack,
   mockGetAssets,
   mockGetLiveAssets,
@@ -61,6 +62,9 @@ export async function getLiveAssets(
 }
 
 export async function getAsset(assetId: string, signal?: AbortSignal): Promise<AssetPosition> {
+  if (isMockModeEnabled()) {
+    return mockGetAsset(assetId);
+  }
   return apiRequest<AssetPosition>(`/api/v1/assets/${encodeURIComponent(assetId)}`, { signal });
 }
 
