@@ -1,0 +1,8 @@
+node_modules/
+dist/
+dist-ssr/
+.eslintcache
+playwright-report/
+test-results/
+e2e/
+.git/
