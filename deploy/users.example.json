@@ -1,0 +1,22 @@
+[
+    {
+        "username": "feed",
+        "role": "INGEST",
+        "password": "CHANGE_ME_INGEST_PASSWORD"
+    },
+    {
+        "username": "sup01",
+        "role": "SUPERVISOR",
+        "password": "CHANGE_ME_SUPERVISOR_PASSWORD"
+    },
+    {
+        "username": "op01",
+        "role": "OPERATOR",
+        "password": "CHANGE_ME_OPERATOR_1_PASSWORD"
+    },
+    {
+        "username": "op02",
+        "role": "OPERATOR",
+        "password": "CHANGE_ME_OPERATOR_2_PASSWORD"
+    }
+]
