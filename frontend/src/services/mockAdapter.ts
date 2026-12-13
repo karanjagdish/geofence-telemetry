@@ -1,6 +1,12 @@
 import type {
+  Alert,
+  AlertsPage,
+  AlertStatus,
   AssetPosition,
   AssetsPage,
+  AuditEntry,
+  AuditResponse,
+  AuthUser,
   LiveAssetsResponse,
   LoginRequest,
   LoginResponse,
@@ -12,6 +18,36 @@ import { ApiError } from './apiClient';
 
 export function isMockModeEnabled(): boolean {
   return import.meta.env.DEV && import.meta.env.VITE_USE_MOCKS === 'true';
+}
+
+const SESSION_STORAGE_KEY = 'geofence_auth_session';
+let mockCurrentUser: AuthUser | null = null;
+
+function resolveMockActor(): AuthUser {
+  if (mockCurrentUser) {
+    return mockCurrentUser;
+  }
+  try {
+    const raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+    if (raw) {
+      const parsed: unknown = JSON.parse(raw);
+      if (
+        typeof parsed === 'object' &&
+        parsed !== null &&
+        'user' in parsed &&
+        typeof (parsed as { user: unknown }).user === 'object' &&
+        (parsed as { user: unknown }).user !== null
+      ) {
+        const user = (parsed as { user: AuthUser }).user;
+        if (typeof user.username === 'string' && typeof user.role === 'string') {
+          return user;
+        }
+      }
+    }
+  } catch {
+    // Ignore storage unavailability in tests/restricted browsers.
+  }
+  return { username: 'op01', role: 'OPERATOR' };
 }
 
 const MOCK_USERS: Record<string, Role> = {
@@ -340,14 +376,16 @@ export async function mockLogin(request: LoginRequest): Promise<LoginResponse> {
       detail: 'Invalid username or password',
     });
   }
+  const user: AuthUser = {
+    username: request.username.trim(),
+    role,
+  };
+  mockCurrentUser = user;
   return {
     accessToken: `mock-dev-token-${role.toLowerCase()}`,
     tokenType: 'Bearer',
     expiresInSec: 3600,
-    user: {
-      username: request.username.trim(),
-      role,
-    },
+    user,
   };
 }
 
@@ -378,6 +416,20 @@ export async function mockGetLiveAssets(
   };
 }
 
+export async function mockGetAsset(assetId: string): Promise<AssetPosition> {
+  const found = computeMockAssets(MOCK_SEEDS.length).find((a) => a.assetId === assetId);
+  if (!found) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Not Found',
+      status: 404,
+      code: 'NOT_FOUND',
+      detail: `Asset ${assetId} not found`,
+    });
+  }
+  return found;
+}
+
 export async function mockGetAssetTrack(assetId: string): Promise<TrackResponse> {
   const seed = MOCK_SEEDS.find((s) => s.assetId === assetId);
   if (!seed) {
@@ -400,4 +452,399 @@ export async function mockGetAssetTrack(assetId: string): Promise<TrackResponse>
     })),
     truncated: false,
   };
+}
+
+const mockAlertsStore: Alert[] = [
+  {
+    alertId: 'ALT-1001',
+    assetId: 'AST-00001',
+    zoneId: 'Z-01',
+    status: 'OPEN',
+    openedAt: '2026-11-02T06:00:05.000Z',
+    triggerReportId: 'mock-AST-00001-0',
+    triggerObservedAt: '2026-11-02T06:00:04.000Z',
+    claimedBy: null,
+    claimedAt: null,
+    resolvedBy: null,
+    resolvedAt: null,
+    resolutionNote: null,
+  },
+  {
+    alertId: 'ALT-1002',
+    assetId: 'AST-00002',
+    zoneId: 'Z-02',
+    status: 'OPEN',
+    openedAt: '2026-11-02T06:01:10.000Z',
+    triggerReportId: 'mock-AST-00002-0',
+    triggerObservedAt: '2026-11-02T06:01:09.000Z',
+    claimedBy: null,
+    claimedAt: null,
+    resolvedBy: null,
+    resolvedAt: null,
+    resolutionNote: null,
+  },
+  {
+    alertId: 'ALT-1003',
+    assetId: 'AST-00003',
+    zoneId: 'Z-08',
+    status: 'CLAIMED',
+    openedAt: '2026-11-02T06:02:15.000Z',
+    triggerReportId: 'mock-AST-00003-0',
+    triggerObservedAt: '2026-11-02T06:02:14.000Z',
+    claimedBy: 'op02',
+    claimedAt: '2026-11-02T06:02:45.000Z',
+    resolvedBy: null,
+    resolvedAt: null,
+    resolutionNote: null,
+  },
+  {
+    alertId: 'ALT-1004',
+    assetId: 'AST-00004',
+    zoneId: 'Z-04',
+    status: 'CLAIMED',
+    openedAt: '2026-11-02T06:03:20.000Z',
+    triggerReportId: 'mock-AST-00004-0',
+    triggerObservedAt: '2026-11-02T06:03:19.000Z',
+    claimedBy: 'op01',
+    claimedAt: '2026-11-02T06:03:50.000Z',
+    resolvedBy: null,
+    resolvedAt: null,
+    resolutionNote: null,
+  },
+  {
+    alertId: 'ALT-1005',
+    assetId: 'AST-00005',
+    zoneId: 'Z-05',
+    status: 'RESOLVED',
+    openedAt: '2026-11-02T05:50:00.000Z',
+    triggerReportId: 'mock-AST-00005-0',
+    triggerObservedAt: '2026-11-02T05:49:58.000Z',
+    claimedBy: 'op01',
+    claimedAt: '2026-11-02T05:51:00.000Z',
+    resolvedBy: 'op01',
+    resolvedAt: '2026-11-02T05:55:00.000Z',
+    resolutionNote: 'Verified diplomatic transit clearance.',
+  },
+];
+
+const mockAuditStore = new Map<string, AuditEntry[]>([
+  [
+    'ALT-1001',
+    [
+      {
+        at: '2026-11-02T06:00:05.000Z',
+        actor: 'system',
+        action: 'OPENED',
+        fromStatus: null,
+        toStatus: 'OPEN',
+      },
+    ],
+  ],
+  [
+    'ALT-1002',
+    [
+      {
+        at: '2026-11-02T06:01:10.000Z',
+        actor: 'system',
+        action: 'OPENED',
+        fromStatus: null,
+        toStatus: 'OPEN',
+      },
+    ],
+  ],
+  [
+    'ALT-1003',
+    [
+      {
+        at: '2026-11-02T06:02:15.000Z',
+        actor: 'system',
+        action: 'OPENED',
+        fromStatus: null,
+        toStatus: 'OPEN',
+      },
+      {
+        at: '2026-11-02T06:02:45.000Z',
+        actor: 'op02',
+        action: 'CLAIMED',
+        fromStatus: 'OPEN',
+        toStatus: 'CLAIMED',
+      },
+    ],
+  ],
+  [
+    'ALT-1004',
+    [
+      {
+        at: '2026-11-02T06:03:20.000Z',
+        actor: 'system',
+        action: 'OPENED',
+        fromStatus: null,
+        toStatus: 'OPEN',
+      },
+      {
+        at: '2026-11-02T06:03:50.000Z',
+        actor: 'op01',
+        action: 'CLAIMED',
+        fromStatus: 'OPEN',
+        toStatus: 'CLAIMED',
+      },
+    ],
+  ],
+  [
+    'ALT-1005',
+    [
+      {
+        at: '2026-11-02T05:50:00.000Z',
+        actor: 'system',
+        action: 'OPENED',
+        fromStatus: null,
+        toStatus: 'OPEN',
+      },
+      {
+        at: '2026-11-02T05:51:00.000Z',
+        actor: 'op01',
+        action: 'CLAIMED',
+        fromStatus: 'OPEN',
+        toStatus: 'CLAIMED',
+      },
+      {
+        at: '2026-11-02T05:55:00.000Z',
+        actor: 'op01',
+        action: 'RESOLVED',
+        fromStatus: 'CLAIMED',
+        toStatus: 'RESOLVED',
+      },
+    ],
+  ],
+]);
+
+function findMockAlertIndex(alertId: string): number {
+  const index = mockAlertsStore.findIndex((a) => a.alertId === alertId);
+  if (index === -1) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Not Found',
+      status: 404,
+      code: 'NOT_FOUND',
+      detail: `Alert ${alertId} not found`,
+    });
+  }
+  return index;
+}
+
+export async function mockGetAlerts(query: {
+  status?: AlertStatus;
+  assetId?: string;
+  zoneId?: string;
+  limit?: number;
+  cursor?: string;
+}): Promise<AlertsPage> {
+  const limit = query.limit ?? 100;
+  const filtered = mockAlertsStore
+    .filter((a) => !query.status || a.status === query.status)
+    .filter((a) => !query.assetId || a.assetId === query.assetId)
+    .filter((a) => !query.zoneId || a.zoneId === query.zoneId)
+    .sort((a, b) => a.openedAt.localeCompare(b.openedAt) || a.alertId.localeCompare(b.alertId));
+
+  const startIdx = query.cursor
+    ? Math.max(
+        0,
+        filtered.findIndex((a) => a.alertId === query.cursor) + 1,
+      )
+    : 0;
+
+  const items = filtered.slice(startIdx, startIdx + limit).map((a) => ({ ...a }));
+  const nextItem = filtered[startIdx + limit];
+  const lastItem = items[items.length - 1];
+  const nextCursor = nextItem && lastItem ? lastItem.alertId : null;
+
+  return { items, nextCursor };
+}
+
+export async function mockGetAlertAudit(alertId: string): Promise<AuditResponse> {
+  findMockAlertIndex(alertId);
+  const entries = mockAuditStore.get(alertId) ?? [];
+  return { items: entries.map((e) => ({ ...e })) };
+}
+
+export async function mockClaimAlert(alertId: string): Promise<Alert> {
+  const actor = resolveMockActor();
+  if (actor.role === 'INGEST') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Forbidden',
+      status: 403,
+      code: 'FORBIDDEN',
+      detail: 'INGEST role cannot claim alerts',
+    });
+  }
+  const idx = findMockAlertIndex(alertId);
+  const current = mockAlertsStore[idx]!;
+  if (current.status === 'CLAIMED') {
+    if (current.claimedBy === actor.username) {
+      return { ...current };
+    }
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'ALERT_ALREADY_CLAIMED',
+      detail: `Alert ${alertId} is already claimed by ${current.claimedBy ?? 'another operator'}`,
+    });
+  }
+  if (current.status === 'RESOLVED') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'INVALID_STATE',
+      detail: `Alert ${alertId} is already RESOLVED`,
+    });
+  }
+
+  const now = new Date().toISOString();
+  const updated: Alert = {
+    ...current,
+    status: 'CLAIMED',
+    claimedBy: actor.username,
+    claimedAt: now,
+  };
+  mockAlertsStore[idx] = updated;
+  const audit = mockAuditStore.get(alertId) ?? [];
+  audit.push({
+    at: now,
+    actor: actor.username,
+    action: 'CLAIMED',
+    fromStatus: 'OPEN',
+    toStatus: 'CLAIMED',
+  });
+  mockAuditStore.set(alertId, audit);
+  return { ...updated };
+}
+
+export async function mockReleaseAlert(alertId: string): Promise<Alert> {
+  const actor = resolveMockActor();
+  if (actor.role === 'INGEST') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Forbidden',
+      status: 403,
+      code: 'FORBIDDEN',
+      detail: 'INGEST role cannot release alerts',
+    });
+  }
+  const idx = findMockAlertIndex(alertId);
+  const current = mockAlertsStore[idx]!;
+  if (current.status !== 'CLAIMED') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'INVALID_STATE',
+      detail: `Alert ${alertId} cannot be released from state ${current.status}`,
+    });
+  }
+  if (actor.role !== 'SUPERVISOR' && current.claimedBy !== actor.username) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Forbidden',
+      status: 403,
+      code: 'NOT_ALERT_OWNER',
+      detail: `Alert ${alertId} is claimed by ${current.claimedBy ?? 'another operator'}`,
+    });
+  }
+
+  const now = new Date().toISOString();
+  const updated: Alert = {
+    ...current,
+    status: 'OPEN',
+    claimedBy: null,
+    claimedAt: null,
+  };
+  mockAlertsStore[idx] = updated;
+  const audit = mockAuditStore.get(alertId) ?? [];
+  audit.push({
+    at: now,
+    actor: actor.username,
+    action: 'RELEASED',
+    fromStatus: 'CLAIMED',
+    toStatus: 'OPEN',
+  });
+  mockAuditStore.set(alertId, audit);
+  return { ...updated };
+}
+
+export async function mockResolveAlert(alertId: string, note: string): Promise<Alert> {
+  const actor = resolveMockActor();
+  if (actor.role === 'INGEST') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Forbidden',
+      status: 403,
+      code: 'FORBIDDEN',
+      detail: 'INGEST role cannot resolve alerts',
+    });
+  }
+  const trimmed = note.trim();
+  if (trimmed.length === 0 || note.length > 500) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Validation Failed',
+      status: 400,
+      code: 'VALIDATION_FAILED',
+      detail: 'Resolution note must be 1..500 non-blank characters',
+    });
+  }
+  const idx = findMockAlertIndex(alertId);
+  const current = mockAlertsStore[idx]!;
+  if (current.status === 'RESOLVED') {
+    if (current.resolvedBy === actor.username) {
+      return { ...current };
+    }
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'INVALID_STATE',
+      detail: `Alert ${alertId} is already RESOLVED by ${current.resolvedBy ?? 'another operator'}`,
+    });
+  }
+  if (current.status !== 'CLAIMED') {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Conflict',
+      status: 409,
+      code: 'INVALID_STATE',
+      detail: `Alert ${alertId} must be CLAIMED before resolving`,
+    });
+  }
+  if (actor.role !== 'SUPERVISOR' && current.claimedBy !== actor.username) {
+    throw new ApiError({
+      type: 'about:blank',
+      title: 'Forbidden',
+      status: 403,
+      code: 'NOT_ALERT_OWNER',
+      detail: `Alert ${alertId} is claimed by ${current.claimedBy ?? 'another operator'}`,
+    });
+  }
+
+  const now = new Date().toISOString();
+  const updated: Alert = {
+    ...current,
+    status: 'RESOLVED',
+    resolvedBy: actor.username,
+    resolvedAt: now,
+    resolutionNote: trimmed,
+  };
+  mockAlertsStore[idx] = updated;
+  const audit = mockAuditStore.get(alertId) ?? [];
+  audit.push({
+    at: now,
+    actor: actor.username,
+    action: 'RESOLVED',
+    fromStatus: 'CLAIMED',
+    toStatus: 'RESOLVED',
+  });
+  mockAuditStore.set(alertId, audit);
+  return { ...updated };
 }
