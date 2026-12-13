@@ -1,0 +1,17 @@
+[
+  {
+    "username": "feed",
+    "role": "INGEST",
+    "password": "test-ingest-password"
+  },
+  {
+    "username": "op01",
+    "role": "OPERATOR",
+    "password": "test-operator-password"
+  },
+  {
+    "username": "sup01",
+    "role": "SUPERVISOR",
+    "password": "test-supervisor-password"
+  }
+]
