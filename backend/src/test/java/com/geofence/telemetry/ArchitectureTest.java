@@ -58,6 +58,16 @@ class ArchitectureTest {
             fields().should().notBeAnnotatedWith(Autowired.class);
 
     @ArchTest
+    static final ArchRule validationMustNotDependOnSpringOrDatabase =
+            noClasses()
+                    .that()
+                    .resideInAPackage("..validation..")
+                    .should()
+                    .dependOnClassesThat()
+                    .resideInAnyPackage(
+                            "org.springframework..", "java.sql..", "javax.sql..", "..repository..");
+
+    @ArchTest
     static final ArchRule noPackageCycles =
             slices().matching("com.geofence.telemetry.(*)..").should().beFreeOfCycles();
 }
