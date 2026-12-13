@@ -13,16 +13,19 @@ import java.util.List;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.ReentrantLock;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.DisposableBean;
+import org.springframework.dao.DataAccessException;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.web.servlet.mvc.method.annotation.SseEmitter;
 
 @Service
-public class AlertOutboxSseService {
+public class AlertOutboxSseService implements DisposableBean {
 
     private static final Logger log = LoggerFactory.getLogger(AlertOutboxSseService.class);
     private static final int POLL_BATCH_SIZE = 500;
@@ -33,6 +36,7 @@ public class AlertOutboxSseService {
     private final ObjectMapper objectMapper;
     private final Set<EmitterSession> activeSessions = ConcurrentHashMap.newKeySet();
     private final AtomicLong lastSeenSeq = new AtomicLong(-1L);
+    private final AtomicBoolean active = new AtomicBoolean(true);
 
     public AlertOutboxSseService(
             AlertOutboxRepository alertOutboxRepository,
@@ -81,37 +85,49 @@ public class AlertOutboxSseService {
 
     @Scheduled(fixedDelay = 200)
     public void pollOutbox() {
-        long currentCursor = ensureCursorInitialized();
-        long latestSeq = alertOutboxRepository.findLatestSeq();
-
-        if (latestSeq < currentCursor) {
-            resetCursorAfterTruncation();
-            currentCursor = 0L;
-        }
-        if (latestSeq == currentCursor) {
+        if (!active.get()) {
             return;
         }
+        try {
+            long currentCursor = ensureCursorInitialized();
+            long latestSeq = alertOutboxRepository.findLatestSeq();
 
-        while (currentCursor < latestSeq) {
-            List<OutboxEventRow> rows =
-                    alertOutboxRepository.findAfterSeq(currentCursor, POLL_BATCH_SIZE);
-            if (rows.isEmpty()) {
-                break;
+            if (latestSeq < currentCursor) {
+                resetCursorAfterTruncation();
+                currentCursor = 0L;
             }
-            for (OutboxEventRow row : rows) {
-                String payloadJson = serializePayload(row);
-                broadcastEvent(row.seq(), payloadJson);
-                currentCursor = row.seq();
+            if (latestSeq == currentCursor) {
+                return;
             }
-            lastSeenSeq.set(currentCursor);
-            if (rows.size() < POLL_BATCH_SIZE) {
-                break;
+
+            while (active.get() && currentCursor < latestSeq) {
+                List<OutboxEventRow> rows =
+                        alertOutboxRepository.findAfterSeq(currentCursor, POLL_BATCH_SIZE);
+                if (rows.isEmpty()) {
+                    break;
+                }
+                for (OutboxEventRow row : rows) {
+                    String payloadJson = serializePayload(row);
+                    broadcastEvent(row.seq(), payloadJson);
+                    currentCursor = row.seq();
+                }
+                lastSeenSeq.set(currentCursor);
+                if (rows.size() < POLL_BATCH_SIZE) {
+                    break;
+                }
+            }
+        } catch (DataAccessException ex) {
+            if (active.get()) {
+                log.warn("Skipping alert_outbox poll cycle: {}", ex.getMessage());
             }
         }
     }
 
     @Scheduled(fixedDelay = 15000)
     public void sendHeartbeats() {
+        if (!active.get()) {
+            return;
+        }
         for (EmitterSession session : activeSessions) {
             session.lock();
             try {
@@ -129,10 +145,27 @@ public class AlertOutboxSseService {
 
     @Scheduled(fixedDelay = 3600000)
     public void pruneOldOutboxEvents() {
-        Instant cutoff = Instant.now().minus(RETENTION_WINDOW);
-        int deleted = alertOutboxRepository.deleteOlderThan(cutoff);
-        if (deleted > 0) {
-            log.info("Pruned expired alert_outbox events count={}", deleted);
+        if (!active.get()) {
+            return;
+        }
+        try {
+            Instant cutoff = Instant.now().minus(RETENTION_WINDOW);
+            int deleted = alertOutboxRepository.deleteOlderThan(cutoff);
+            if (deleted > 0) {
+                log.info("Pruned expired alert_outbox events count={}", deleted);
+            }
+        } catch (DataAccessException ex) {
+            if (active.get()) {
+                log.warn("Skipping alert_outbox prune cycle: {}", ex.getMessage());
+            }
+        }
+    }
+
+    @Override
+    public void destroy() {
+        active.set(false);
+        for (EmitterSession session : activeSessions) {
+            closeSession(session);
         }
     }
 
