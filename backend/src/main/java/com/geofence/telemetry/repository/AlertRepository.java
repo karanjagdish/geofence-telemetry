@@ -36,6 +36,49 @@ public class AlertRepository {
     private static final String SELECT_ALERT_BY_ID_SQL =
             SELECT_ALERT_COLUMNS + " WHERE alert_id = ?";
 
+    private static final String SELECT_ALERT_BY_ID_FOR_UPDATE_SQL =
+            SELECT_ALERT_COLUMNS + " WHERE alert_id = ? FOR UPDATE";
+
+    private static final String UPDATE_CLAIM_ALERT_SQL =
+            """
+            UPDATE alerts
+            SET status = 'CLAIMED',
+                claimed_by = ?,
+                claimed_at = ?
+            WHERE alert_id = ?
+            """;
+
+    private static final String UPDATE_RELEASE_ALERT_SQL =
+            """
+            UPDATE alerts
+            SET status = 'OPEN',
+                claimed_by = NULL,
+                claimed_at = NULL
+            WHERE alert_id = ?
+            """;
+
+    private static final String UPDATE_RESOLVE_ALERT_SQL =
+            """
+            UPDATE alerts
+            SET status = 'RESOLVED',
+                resolved_by = ?,
+                resolved_at = ?,
+                resolution_note = ?
+            WHERE alert_id = ?
+            """;
+
+    private static final String INSERT_ALERT_AUDIT_SQL =
+            """
+            INSERT INTO alert_audit (alert_id, at, actor, action, from_status, to_status)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """;
+
+    private static final String INSERT_ALERT_OUTBOX_SQL =
+            """
+            INSERT INTO alert_outbox (alert_id, event_type, created_at)
+            VALUES (?, ?, ?)
+            """;
+
     private static final String EXISTS_ALERT_SQL =
             """
             SELECT 1
@@ -105,6 +148,50 @@ public class AlertRepository {
                 jdbcTemplate.query(
                         SELECT_ALERT_BY_ID_SQL, (rs, rowNum) -> mapAlertRow(rs), alertId);
         return rows.stream().findFirst();
+    }
+
+    public Optional<AlertRow> findByAlertIdForUpdate(String alertId) {
+        List<AlertRow> rows =
+                jdbcTemplate.query(
+                        SELECT_ALERT_BY_ID_FOR_UPDATE_SQL,
+                        (rs, rowNum) -> mapAlertRow(rs),
+                        alertId);
+        return rows.stream().findFirst();
+    }
+
+    public void updateClaimed(String alertId, String claimedBy, Instant claimedAt) {
+        jdbcTemplate.update(
+                UPDATE_CLAIM_ALERT_SQL,
+                claimedBy,
+                OffsetDateTime.ofInstant(claimedAt, ZoneOffset.UTC),
+                alertId);
+    }
+
+    public void updateReleased(String alertId) {
+        jdbcTemplate.update(UPDATE_RELEASE_ALERT_SQL, alertId);
+    }
+
+    public void updateResolved(
+            String alertId, String resolvedBy, Instant resolvedAt, String resolutionNote) {
+        jdbcTemplate.update(
+                UPDATE_RESOLVE_ALERT_SQL,
+                resolvedBy,
+                OffsetDateTime.ofInstant(resolvedAt, ZoneOffset.UTC),
+                resolutionNote,
+                alertId);
+    }
+
+    public void insertAuditAndOutbox(
+            String alertId,
+            Instant at,
+            String actor,
+            String action,
+            String fromStatus,
+            String toStatus) {
+        OffsetDateTime utcTimestamp = OffsetDateTime.ofInstant(at, ZoneOffset.UTC);
+        jdbcTemplate.update(
+                INSERT_ALERT_AUDIT_SQL, alertId, utcTimestamp, actor, action, fromStatus, toStatus);
+        jdbcTemplate.update(INSERT_ALERT_OUTBOX_SQL, alertId, action, utcTimestamp);
     }
 
     public boolean existsByAlertId(String alertId) {
