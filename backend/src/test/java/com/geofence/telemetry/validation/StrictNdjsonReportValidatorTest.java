@@ -38,6 +38,7 @@ class StrictNdjsonReportValidatorTest {
         assertThat(report.speedKn()).isEqualTo(14.2);
         assertThat(report.headingDeg()).isEqualTo(271.4);
         assertThat(report.source()).isEqualTo("SAT-2");
+        assertThat(report.sourceType()).isEqualTo(SourceType.SATELLITE);
         assertThat(report.anomalous()).isFalse();
     }
 
@@ -211,6 +212,53 @@ class StrictNdjsonReportValidatorTest {
             assertThat(outcome).isInstanceOf(ValidationOutcome.Valid.class);
             assertThat(((ValidationOutcome.Valid) outcome).report().anomalous()).isTrue();
         }
+    }
+
+    @Test
+    void derivesSourceTypeFromSourcePrefixAndValidatesExplicitSourceType() {
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"SAT-3\"}"))
+                .isEqualTo(SourceType.SATELLITE);
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s2\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"GND-1\"}"))
+                .isEqualTo(SourceType.GROUND);
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s3\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"MOB-2\"}"))
+                .isEqualTo(SourceType.MOBILE);
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s4\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"XYZ-9\"}"))
+                .isEqualTo(SourceType.UNKNOWN);
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s5\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0}"))
+                .isEqualTo(SourceType.UNKNOWN);
+        assertThat(
+                        validSourceType(
+                                "{\"reportId\":\"s6\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"XYZ-9\",\"sourceType\":\"MOBILE\"}"))
+                .isEqualTo(SourceType.MOBILE);
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+            strings = {
+                "{\"reportId\":\"s7\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":\"satellite\"}",
+                "{\"reportId\":\"s8\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":\"AIR\"}",
+                "{\"reportId\":\"s9\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":\"\"}",
+                "{\"reportId\":\"s10\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":123}"
+            })
+    void rejectsInvalidExplicitSourceType(String line) {
+        ValidationOutcome outcome = validator.validateLine(1, line);
+        assertRejected(outcome, 1, RejectionCode.INVALID_FIELD);
+    }
+
+    private SourceType validSourceType(String line) {
+        ValidationOutcome outcome = validator.validateLine(1, line);
+        assertThat(outcome).isInstanceOf(ValidationOutcome.Valid.class);
+        return ((ValidationOutcome.Valid) outcome).report().sourceType();
     }
 
     private static void assertRejected(
