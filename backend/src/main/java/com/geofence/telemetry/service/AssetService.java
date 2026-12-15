@@ -8,6 +8,7 @@ import com.geofence.telemetry.common.ProblemCode;
 import com.geofence.telemetry.repository.AssetRepository;
 import com.geofence.telemetry.repository.AssetRepository.AssetCurrentRow;
 import com.geofence.telemetry.repository.AssetRepository.AssetTrackRow;
+import com.geofence.telemetry.validation.SourceType;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -60,16 +61,23 @@ public class AssetService {
 
     @Transactional(readOnly = true)
     public AssetTrackPageView getAssetTrack(
-            String assetId, String fromParam, String toParam, int limit) {
+            String assetId, String fromParam, String toParam, String sourceTypeParam, int limit) {
         Instant from = parseOptionalInstant(fromParam, "from");
         Instant to = parseOptionalInstant(toParam, "to");
+        SourceType sourceTypeFilter = parseOptionalSourceType(sourceTypeParam);
         validateLimit(limit);
 
         if (!assetRepository.existsByAssetId(assetId)) {
             throw new ApiException(ProblemCode.NOT_FOUND, "Asset not found: " + assetId);
         }
 
-        List<AssetTrackRow> rows = assetRepository.findTrack(assetId, from, to, limit + 1);
+        List<AssetTrackRow> rows =
+                assetRepository.findTrack(
+                        assetId,
+                        from,
+                        to,
+                        sourceTypeFilter != null ? sourceTypeFilter.name() : null,
+                        limit + 1);
         boolean truncated = rows.size() > limit;
         List<AssetTrackRow> pageRows = truncated ? rows.subList(0, limit) : rows;
         List<AssetTrackPointView> items =
@@ -81,7 +89,9 @@ public class AssetService {
                                                 r.observedAt(),
                                                 r.lat(),
                                                 r.lon(),
-                                                r.source()))
+                                                r.source(),
+                                                SourceType.resolve(r.sourceType(), r.source())
+                                                        .name()))
                         .toList();
         return new AssetTrackPageView(items, truncated);
     }
@@ -97,6 +107,7 @@ public class AssetService {
                 row.speedKn(),
                 row.headingDeg(),
                 row.source(),
+                SourceType.resolve(row.sourceType(), row.source()).name(),
                 parseZoneIds(row.zoneIdsJson()),
                 row.updatedAt());
     }
@@ -192,6 +203,19 @@ public class AssetService {
         }
     }
 
+    private static SourceType parseOptionalSourceType(String value) {
+        if (value == null) {
+            return null;
+        }
+        SourceType parsed = SourceType.parseExact(value);
+        if (parsed == null) {
+            throw new ApiException(
+                    ProblemCode.VALIDATION_FAILED,
+                    "sourceType must be one of SATELLITE, GROUND, MOBILE, UNKNOWN");
+        }
+        return parsed;
+    }
+
     private static void validateLimit(int limit) {
         if (limit < 1 || limit > MAX_LIST_LIMIT) {
             throw new ApiException(
@@ -211,13 +235,19 @@ public class AssetService {
             Double speedKn,
             Double headingDeg,
             String source,
+            String sourceType,
             List<String> zoneIds,
             Instant updatedAt) {}
 
     public record AssetsPageView(List<AssetPositionView> items, boolean truncated) {}
 
     public record AssetTrackPointView(
-            String reportId, Instant observedAt, double lat, double lon, String source) {}
+            String reportId,
+            Instant observedAt,
+            double lat,
+            double lon,
+            String source,
+            String sourceType) {}
 
     public record AssetTrackPageView(List<AssetTrackPointView> items, boolean truncated) {}
 }

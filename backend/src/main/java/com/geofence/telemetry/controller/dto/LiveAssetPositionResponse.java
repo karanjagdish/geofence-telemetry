@@ -13,5 +13,6 @@ public record LiveAssetPositionResponse(
         Double speedKn,
         Double headingDeg,
         String source,
+        String sourceType,
         List<String> zoneIds,
         Instant updatedAt) {}

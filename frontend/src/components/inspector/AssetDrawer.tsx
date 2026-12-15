@@ -3,7 +3,17 @@ import type { MutableRefObject } from 'react';
 import { Crosshair, Route, X } from 'lucide-react';
 import { useAssetDetail } from '../../hooks/useAssetTrack';
 import { normalizeHeadingDeg } from '../../map/projection';
-import type { AssetPosition, TrackResponse, ZoneDefinition } from '../../types/api';
+import type {
+  AssetPosition,
+  SourceType,
+  TrackResponse,
+  ZoneDefinition,
+} from '../../types/api';
+import {
+  SOURCE_TYPE_LABELS,
+  SOURCE_TYPE_VALUES,
+  resolveSourceType,
+} from '../../utils/sourceType';
 import styles from './AssetDrawer.module.css';
 
 export interface AssetDrawerProps {
@@ -13,6 +23,8 @@ export interface AssetDrawerProps {
   zones: readonly ZoneDefinition[];
   showTrack: boolean;
   onToggleTrack: () => void;
+  trackSourceType?: SourceType | null;
+  onChangeTrackSourceType?: (next: SourceType | null) => void;
   trackData?: TrackResponse;
   trackLoading: boolean;
   trackError: boolean;
@@ -37,6 +49,8 @@ export function AssetDrawer({
   zones,
   showTrack,
   onToggleTrack,
+  trackSourceType = null,
+  onChangeTrackSourceType,
   trackData,
   trackLoading,
   trackError,
@@ -90,6 +104,9 @@ export function AssetDrawer({
 
   const normalizedHeading = asset ? normalizeHeadingDeg(asset.headingDeg) : null;
   const activeZoneIds = asset?.zoneIds ?? [];
+  const resolvedSourceType = asset
+    ? resolveSourceType(asset.sourceType, asset.source)
+    : null;
 
   return (
     <aside
@@ -101,6 +118,14 @@ export function AssetDrawer({
         <div className={styles.titleGroup}>
           <h2 className={styles.title}>{assetId}</h2>
           {asset?.kind && <span className={styles.kindTag}>{asset.kind}</span>}
+          {resolvedSourceType && (
+            <span
+              className={styles.sourceTypeBadge}
+              data-testid="asset-source-type-badge"
+            >
+              {resolvedSourceType}
+            </span>
+          )}
         </div>
         <button
           type="button"
@@ -204,17 +229,45 @@ export function AssetDrawer({
           </div>
 
           {showTrack && (
-            <div className={styles.trackStatus} role="status">
-              {trackLoading && <span>Fetching track history…</span>}
-              {trackError && (
-                <span className={styles.errorText}>Unable to fetch track history.</span>
-              )}
-              {trackData && !trackLoading && (
-                <span>
-                  Track polyline: <strong>{trackData.items.length}</strong> points
-                  {trackData.truncated ? ' (truncated to limit)' : ''}
-                </span>
-              )}
+            <div className={styles.trackPanel}>
+              <div className={styles.trackFilterRow}>
+                <label
+                  htmlFor="track-source-type-filter"
+                  className={styles.sectionLabel}
+                >
+                  Track Source Type
+                </label>
+                <select
+                  id="track-source-type-filter"
+                  className={styles.trackFilterSelect}
+                  value={trackSourceType ?? 'ALL'}
+                  onChange={(e) => {
+                    const value = e.target.value;
+                    onChangeTrackSourceType?.(
+                      value === 'ALL' ? null : (value as SourceType),
+                    );
+                  }}
+                >
+                  <option value="ALL">All source types</option>
+                  {SOURCE_TYPE_VALUES.map((st) => (
+                    <option key={st} value={st}>
+                      {SOURCE_TYPE_LABELS[st]} ({st})
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className={styles.trackStatus} role="status">
+                {trackLoading && <span>Fetching track history…</span>}
+                {trackError && (
+                  <span className={styles.errorText}>Unable to fetch track history.</span>
+                )}
+                {trackData && !trackLoading && (
+                  <span>
+                    Track polyline: <strong>{trackData.items.length}</strong> points
+                    {trackData.truncated ? ' (truncated to limit)' : ''}
+                  </span>
+                )}
+              </div>
             </div>
           )}
         </div>

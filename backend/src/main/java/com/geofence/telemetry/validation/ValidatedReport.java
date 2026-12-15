@@ -12,4 +12,5 @@ public record ValidatedReport(
         Double speedKn,
         Double headingDeg,
         String source,
+        SourceType sourceType,
         boolean anomalous) {}

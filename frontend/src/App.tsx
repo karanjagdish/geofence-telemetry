@@ -21,7 +21,7 @@ import { useZones } from './hooks/useZones';
 import { DEFAULT_CAMERA, formatBbox, viewportToBbox } from './map/projection';
 import type { MapFilters } from './map/types';
 import { getAsset } from './services/assetService';
-import type { Alert } from './types/api';
+import type { Alert, SourceType } from './types/api';
 import { logger } from './utils/logger';
 import styles from './App.module.css';
 
@@ -39,10 +39,12 @@ function TacticalMapShell() {
   const [activeView, setActiveView] = useState<WorkspaceView>('map');
   const [selectedAssetId, setSelectedAssetId] = useState<string | null>(null);
   const [showTrack, setShowTrack] = useState(false);
+  const [trackSourceType, setTrackSourceType] = useState<SourceType | null>(null);
   const [filters, setFilters] = useState<MapFilters>({
     showRestricted: true,
     showAdvisory: true,
     statusFilter: 'ALL',
+    sourceTypeFilter: 'ALL',
   });
 
   const zonesQuery = useZones(true);
@@ -80,7 +82,11 @@ function TacticalMapShell() {
     }
   }, [combinedStatus, announceConnection]);
 
-  const trackQuery = useAssetTrack(selectedAssetId, showTrack && selectedAssetId !== null);
+  const trackQuery = useAssetTrack(
+    selectedAssetId,
+    showTrack && selectedAssetId !== null,
+    trackSourceType,
+  );
 
   useEffect(() => {
     if (activeView === 'map' && pendingFocusRef.current && mapRef.current) {
@@ -102,6 +108,7 @@ function TacticalMapShell() {
     setSelectedAssetId((prev) => {
       if (prev !== assetId) {
         setShowTrack(false);
+        setTrackSourceType(null);
       }
       return assetId;
     });
@@ -232,6 +239,8 @@ function TacticalMapShell() {
               zones={zones}
               showTrack={showTrack}
               onToggleTrack={() => setShowTrack((prev) => !prev)}
+              trackSourceType={trackSourceType}
+              onChangeTrackSourceType={setTrackSourceType}
               trackData={trackQuery.data}
               trackLoading={trackQuery.isFetching}
               trackError={trackQuery.isError}

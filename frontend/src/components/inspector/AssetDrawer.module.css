@@ -38,6 +38,17 @@
   color: var(--text-secondary);
 }
 
+.sourceTypeBadge {
+  padding: 2px var(--space-2);
+  background-color: var(--status-ok-bg);
+  border: 1px solid var(--status-ok);
+  border-radius: var(--radius-sm);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--status-ok-text);
+}
+
 .closeBtn {
   display: inline-flex;
   align-items: center;
@@ -168,6 +179,28 @@
 .actionBtnActive:hover {
   background-color: var(--accent-primary-hover);
   border-color: var(--accent-primary-hover);
+}
+
+.trackPanel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.trackFilterRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.trackFilterSelect {
+  padding: var(--space-1) var(--space-2);
+  background-color: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
 }
 
 .trackStatus {

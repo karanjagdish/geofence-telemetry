@@ -48,6 +48,7 @@ public class LiveController {
                                                 item.speedKn(),
                                                 item.headingDeg(),
                                                 item.source(),
+                                                item.sourceType(),
                                                 item.zoneIds(),
                                                 item.updatedAt()))
                         .toList();
