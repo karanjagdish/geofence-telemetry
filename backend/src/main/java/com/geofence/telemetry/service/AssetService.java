@@ -33,7 +33,6 @@ public class AssetService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional(readOnly = true)
     public AssetsPageView listAssets(String bboxParam, int limit) {
         Bbox bbox = parseBbox(bboxParam);
         validateLimit(limit);
@@ -47,7 +46,6 @@ public class AssetService {
         return new AssetsPageView(items, truncated);
     }
 
-    @Transactional(readOnly = true)
     public AssetPositionView getAsset(String assetId) {
         AssetCurrentRow row =
                 assetRepository
@@ -104,7 +102,7 @@ public class AssetService {
     }
 
     private List<String> parseZoneIds(String zoneIdsJson) {
-        if (zoneIdsJson == null || zoneIdsJson.isBlank()) {
+        if (zoneIdsJson == null || zoneIdsJson.isBlank() || "[]".equals(zoneIdsJson)) {
             return List.of();
         }
         try {

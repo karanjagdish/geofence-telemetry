@@ -13,7 +13,6 @@ import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.List;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 @Service
 public class LiveAssetService {
@@ -29,7 +28,6 @@ public class LiveAssetService {
         this.objectMapper = objectMapper;
     }
 
-    @Transactional(readOnly = true)
     public LiveAssetsPage queryViewport(String bboxRaw, String sinceRaw, int limit) {
         BoundingBox bbox = parseBbox(bboxRaw);
         Instant since = parseSince(sinceRaw);
@@ -142,7 +140,7 @@ public class LiveAssetService {
     }
 
     private List<String> parseZoneIds(String zoneIdsJson) {
-        if (zoneIdsJson == null || zoneIdsJson.isBlank()) {
+        if (zoneIdsJson == null || zoneIdsJson.isBlank() || "[]".equals(zoneIdsJson)) {
             return List.of();
         }
         try {
