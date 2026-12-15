@@ -7,16 +7,30 @@ Real-time geospatial asset tracking and restricted-area alerting system with an 
 - **Backend (`backend/`):** Java 21, Spring Boot 3.3 (Virtual Threads), Spring `JdbcTemplate`, Flyway migrations, JTS `PreparedGeometry` zone engine, stateless HS256 JWT + RBAC, RFC 9457 `application/problem+json` errors, structured JSON MDC logging (`AsyncAppender`), and internal Actuator/Micrometer on `:8081`.
 - **Database:** PostgreSQL 16 (`postgres:16.6-alpine`) enforcing idempotent ingest (`R1`), event-time ordering (`R2`), single active alert per `(asset_id, zone_id)` (`R3`), atomic `claim`/`release`/`resolve` (`R4`), transactional audit trail (`R5`), bad-input isolation (`R6`), and cross-instance `alert_outbox` SSE fan-out.
 - **Frontend (`frontend/`):** React 18, TypeScript (`strict`), Vite, CSS Modules + WCAG 2.1 AA tokens, TanStack Query, pure HTML5 `<canvas>` map engine with bundled Natural Earth land data (zero external runtime network requests), and fetch-based SSE with `Last-Event-ID` reconnect.
-- **Edge & Delivery (`deploy/`):** Unprivileged Nginx reverse proxy (`:8080`) load-balancing `backend-1` and `backend-2` with unbuffered SSE, hardened `linux/amd64` Docker Compose stack, and an air-gapped offline bundle builder.
+- **Edge & Delivery (`deploy/`):** Unprivileged Nginx reverse proxy (`:8080`) load-balancing `backend-1` and `backend-2` with unbuffered SSE and `non_idempotent` failover, hardened `linux/amd64` Docker Compose stack, and an air-gapped offline bundle builder.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/CR-1.md`](docs/CR-1.md), [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`INSTALL.md`](INSTALL.md), and [`api/openapi.yaml`](api/openapi.yaml) for full design, operations, and contract details.
 
-### Key Architectural Trade-Offs
+### Five Most Important Architectural Decisions & Trade-Offs
 
-- **PostgreSQL 16 as single stateful engine (no Redis, Kafka, or PostGIS):** Keeps the air-gapped 2-vCPU / 6-GB host to 3 container images (`postgres`, `backend` x2, `nginx`), eliminates cross-system dual-write failure modes, and uses `pg_advisory_xact_lock` + `alert_outbox` (200 ms poller with `Last-Event-ID` replay) for cross-instance SSE fan-out.
-- **In-memory JTS `PreparedGeometry` over PostGIS:** The 12 static reference zones are normalized once at startup and evaluated in JVM memory (~1 ms/batch) prior to opening a DB transaction, keeping hot-path `JdbcTemplate` bulk SQL free of spatial extension dependencies.
-- **Spring `JdbcTemplate` + `unnest(...)` over JPA/Hibernate:** Avoids ORM entity overhead on 1,000-line NDJSON batches and ensures exact control over `ON CONFLICT DO NOTHING RETURNING`, `(observed_at, report_id)` upserts, and `SELECT ... FOR UPDATE` alert locking.
-- **Two-lane frontend (`useRef` + `<canvas>` + React UI):** Up to 3,000 live moving markers update off-React at 500 ms intervals and render via `requestAnimationFrame` without React re-render stalls, while TanStack Query and CSS Modules drive alert workflows and WCAG 2.1 AA tables.
+1. **PostgreSQL 16 as single stateful engine (rejected: Redis, Kafka, or PostGIS):** Keeps the air-gapped 2-vCPU / 6-GB host to 3 container images (`postgres`, `backend` x2, `nginx`), eliminates cross-system dual-write failure modes, and uses `pg_advisory_xact_lock` + `alert_outbox` (200 ms poller with `Last-Event-ID` replay) for durable cross-instance SSE fan-out.
+2. **In-memory JTS `PreparedGeometry` over PostGIS:** The 12 static reference zones are normalized once at startup and evaluated in JVM memory (~1 ms/batch) prior to opening a DB transaction, keeping hot-path `JdbcTemplate` bulk SQL free of spatial extension dependencies and simplifying portability.
+3. **Spring `JdbcTemplate` + `unnest(...)` over JPA/Hibernate:** Avoids ORM entity-lifecycle overhead on 1,000-line NDJSON batches and gives exact control over `INSERT ... ON CONFLICT DO NOTHING RETURNING`, `(observed_at, report_id)` event-time upserts, and `SELECT ... FOR UPDATE` alert locking.
+4. **Two-lane frontend (`useRef` + `<canvas>` + React UI) over DOM/SVG markers or external map tiles:** Up to 3,000 live moving markers update off-React at 500 ms intervals and render via `requestAnimationFrame` on a `<canvas>` backed by bundled Natural Earth land geometry (zero external requests, `< 200 ms` tasks), while TanStack Query and CSS Modules drive alert workflows and WCAG 2.1 AA tables.
+5. **Expand/contract schema evolution + Nginx `non_idempotent` failover over maintenance-window upgrades:** Adding nullable `source_type` with `CHECK (...) NOT VALID` allows `v1.0.0` and `v1.1.0` backends to run concurrently behind Nginx, while `proxy_next_upstream ... non_idempotent` (safe because ingest is `R1`-idempotent) lets rolling container restarts complete with zero dropped requests.
+
+---
+
+## Core Invariants (`R1`–`R6`) & Verification Matrix
+
+| Rule | Guarantee | Enforcement Mechanism | Automated Proof |
+| :--- | :--- | :--- | :--- |
+| **R1** | Idempotent ingest (first-accepted wins) | `reports.report_id` primary key + `INSERT ... ON CONFLICT (report_id) DO NOTHING RETURNING report_id` inside `IngestService` | `IngestIntegrationTest` (duplicate + conflicting-payload & parallel batch race tests against PG 16) |
+| **R2** | Event-time ordering (`asset_current` never regresses) | Sorted `pg_advisory_xact_lock(hashtext(asset_id))` + conditional upsert comparing `(observed_at, report_id)` | `IngestIntegrationTest` (out-of-order late pings + multi-threaded same-asset race tests) |
+| **R3** | Single active alert per `(asset_id, zone_id)` & outside-to-inside re-entry | Partial unique index `uq_alerts_active (asset_id, zone_id) WHERE status IN ('OPEN', 'CLAIMED')` + previous-zone transition check under per-asset advisory lock | `IngestIntegrationTest` (duplicate-entry, stay-inside, resolve-then-re-enter, and concurrent entry tests) |
+| **R4** | Atomic alert workflow (`claim` / `release` / `resolve`) & conflict handling | `SELECT ... FOR UPDATE` row lock on `alerts` + strict state/role guards returning `409 ALERT_ALREADY_CLAIMED` / `INVALID_TRANSITION` | `AssetAndAlertWorkflowIntegrationTest` (multi-threaded simultaneous claim race + role-gated release/resolve tests) & Playwright two-context `409` E2E test |
+| **R5** | Transactional audit trail & cross-instance event durability | `alert_audit` and `alert_outbox` inserted in the exact same PostgreSQL transaction as every `alerts` state change | `AssetAndAlertWorkflowIntegrationTest` & `LiveSyncIntegrationTest` (verifies atomic audit rows + `Last-Event-ID` SSE replay) |
+| **R6** | Bad-input isolation without aborting valid batch records | `StrictNdjsonReportValidator` parses each line via raw `JsonNode`, routes invalid lines to `rejected_reports`, and commits valid lines in the same `200 OK` batch | `StrictNdjsonReportValidatorTest` & `IngestIntegrationTest` (mixed valid/malformed/out-of-range/naive-timestamp NDJSON batches) |
 
 ---
 
@@ -212,7 +226,7 @@ rm -f deploy/.env
 
 ---
 
-## Automated Test & Performance Evidence
+## Automated Test, Query-Plan & Performance Evidence
 
 Verified against PostgreSQL 16 and the 4-container `linux/amd64` Docker Compose stack:
 
@@ -228,6 +242,32 @@ Verified against PostgreSQL 16 and the 4-container `linux/amd64` Docker Compose 
 - **Throughput & Viewport Read Latency (`scripts/bench.py` on 4-container `linux/amd64` Compose):**
   - Warm steady-state (40 batches x 500 lines across 4 parallel connections + 200 concurrent normal/antimeridian `bbox` queries): **`12,406–15,021 lines/sec` sustained ingest** (target `>= 2,000 lines/sec`), **`p50 = 15.4–21.5 ms`**, **`p95 = 75.8–95.2 ms`** (target `<= 100 ms`).
   - Mixed-version `v1.0.0` (`backend-2`) + `v1.1.0` (`backend-1`) steady-state: **`p95 = 70–90 ms`** with **`0` ingest or read errors**.
+- **Clean-Room Air-Gapped Smoke Test (`./scripts/offline_smoke.sh --bundle-dir dist-bundle --purge-images`, network disabled):** Verified all `linux/amd64` archives against `SHA256SUMS`, booted fresh `v1.1.0` with an alternate `users.json` (confirming external `/actuator/prometheus` `404`), and ran a live `v1.0.0 -> v1.1.0` rolling upgrade across **1,212 requests with 0 errors**, verifying **304 `SATELLITE` track rows** including legacy `v1.0.0` records.
+
+### Hot-Path PostgreSQL Index & Query-Plan Design
+
+All high-frequency read and write paths are backed by composite B-tree or partial unique indexes defined in `V1__init.sql` and `V2__add_source_type.sql` (avoiding `OFFSET` scans and full-table sorts):
+
+| Hot Path | Supporting Index | Access Pattern |
+| :--- | :--- | :--- |
+| `GET /api/v1/assets?bbox=...` | `idx_asset_current_lat_lon (lat, lon)` | Index / Bitmap Index Scan on `lat BETWEEN ? AND ?` + `lon` range (or two `OR` ranges across `±180°` for antimeridian viewports); single `JdbcTemplate` SELECT without `@Transactional` wrapper |
+| `GET /api/v1/live/assets?since=...` | `idx_asset_current_updated_at (updated_at)` | Index Range Scan on `updated_at >= ?` for 500 ms delta refreshes |
+| `GET /api/v1/assets/{id}/track` | `idx_reports_asset_observed_report (asset_id, observed_at, report_id)` | Index Scan ordered by `(observed_at, report_id)` bounded by `LIMIT` |
+| `GET /api/v1/assets/{id}/track?sourceType=...` | `idx_reports_asset_source_type_observed_report (asset_id, source_type, observed_at, report_id)` | Composite Index Scan for post-backfill `source_type` filtering (with `COALESCE`/prefix fallback during `v1.0.0 + v1.1.0` expand window) |
+| `GET /api/v1/alerts` (cursor-paged) | `idx_alerts_opened_at_alert_id (opened_at, alert_id)` | Keyset seek `(opened_at, alert_id) < (?, ?)` — constant-time pagination regardless of depth |
+| `alert_outbox` SSE poller & `Last-Event-ID` | `alert_outbox_pkey (seq)` + `idx_alert_outbox_created_at (created_at)` | Sequential primary-key range scan `WHERE seq > ? ORDER BY seq ASC LIMIT ?` |
+
+---
+
+## Building & Patching Inside an Air-Gapped Environment
+
+In a disconnected production enclave with no public Docker Hub, Maven Central, or npmjs.org access, builds and security patches follow a one-way **high-side mirror promotion** pipeline:
+
+1. **Curated Base Images & Private OCI Registry:** Pin all base images by immutable SHA-256 digest (`eclipse-temurin:21-jre-alpine`, `node:22-alpine`, `nginxinc/nginx-unprivileged:1.27-alpine`, `postgres:16.6-alpine`), scan them on the connected staging enclave (Trivy/Grype + SBOM via Syft), transfer signed OCI tarballs across the air-gap diode, and push into an internal Harbor/Nexus OCI registry.
+2. **Mirrored Dependency Caches (Gradle & npm):**
+   - **Backend:** Mirror the locked Gradle dependency graph (`gradle/verification-metadata.xml` + Gradle offline cache / internal Artifactory Maven proxy) and configure `init.gradle` to resolve exclusively from the internal repository with `--offline` or internal-only URLs.
+   - **Frontend:** Commit `package-lock.json` and point `.npmrc` at an internal Verdaccio/Nexus npm proxy (or pre-seeded offline npm cache) so `npm ci --offline` builds deterministically with zero external calls.
+3. **Repeatable Patching Workflow:** For OS or JVM CVEs (e.g., Alpine `musl`/`openssl` or JDK point release), update only the pinned digest in the internal registry, trigger CI on the air-gapped runner to rebuild `geofence-backend` and `geofence-frontend` (`--platform linux/amd64`), verify with `./gradlew clean check`, `npm run verify`, and `./scripts/offline_smoke.sh`, and roll out zero-downtime via `backend-1` -> `nginx -s reload` -> `backend-2`.
 
 ---
 
@@ -246,12 +286,29 @@ All core application logic (JTS `PreparedGeometry` evaluation, NDJSON validation
 
 ---
 
-## Engineering & Review Defect-Catch Log
+## Effort, Known Limitations & Deliberate Omissions
 
-Concrete defects caught during development, benchmarking, and code review—and how each was resolved:
+- **Actual Effort:** ~12–15 hours end-to-end across discovery, architecture, `v1.0.0` backend/frontend/tests, benchmarking, CR-1 `v1.1.0` zero-downtime evolution, operational docs, and clean-room air-gapped verification.
+- **Single-node PostgreSQL 16:** Sized for the single-host 2-vCPU / 6-GB deployment model; multi-node HA (Patroni/streaming replication) and automated backup/PITR shipping are left to host operations.
+- **Docker Compose over Kubernetes:** Delivered as hardened Docker Compose with explicit CPU/memory limits and `linux/amd64` tarballs rather than Helm/Kubernetes manifests to keep air-gap bootstrap dependent only on standard Linux tools (`docker`, `docker compose`, `sha256sum`).
+- **Offline Vector Coastline vs. Raster Tile Server:** The `<canvas>` map renders bundled Natural Earth vector land polygons instead of shipping multi-gigabyte MBTiles/raster tiles, keeping the frontend image at ~21 MB and strictly offline.
+- **Static `users.json` & In-Memory Zones:** User credentials are mounted read-only from an external file (never baked into images) rather than backed by LDAP/OIDC, and the 12 reference zones are loaded from `zones.geojson` at startup without a runtime zone-editing API.
 
-1. **Single-SELECT `@Transactional(readOnly = true)` + Jackson `"[]"` overhead pushing `bbox` read `p95` above `100 ms`:** Profiling `GET /api/v1/assets?bbox=...` under concurrent 4-stream ingest showed JDBC `setReadOnly(true)` / transaction setup round-trips on single-`SELECT` queries and repeated `objectMapper.readTree("[]")` allocations for assets outside zones. Removing `@Transactional(readOnly = true)` from single-query read methods (`AssetService.listAssets`/`getAsset`, `LiveAssetService.queryViewport`) and adding a zero-allocation fast-path for `null`/blank/`"[]"` `zone_ids` reduced `bbox` `p95` into the `75.8–95.2 ms` range (commit `4ffdf77`).
-2. **Nginx gzip vs. SSE stream buffering (`proxy_buffering` & `gzip`):** Enabling gzip compression for `application/json` payloads (`gzip on; gzip_comp_level 4;`) initially risked buffering `text/event-stream` frames. Explicitly excluding `text/event-stream` from `gzip_types` and setting `gzip off; proxy_buffering off; proxy_cache off;` inside `location = /api/v1/live/events` kept SSE events real-time while shrinking JSON `bbox` payloads (commit `ae9f867`).
-3. **Outbox poller crash/noisy stack traces on DB blips and shutdown:** During container restarts and rolling upgrades, `AlertOutboxSseService.pollOutbox()` could throw unhandled `DataAccessException` or attempt writes after bean destruction. Adding a `DisposableBean` `active` guard, bounded error logging on transient `DataAccessException`, and `Last-Event-ID` fallback resync ensured clean rolling restarts without dropping client state (commit `a10540f`).
-4. **Stale Nginx upstream container IPs after single-instance backend recreation:** Recreating `backend-1` (`up -d --no-deps backend-1`) assigns a new bridge IP while existing Nginx workers hold the previous resolved IP until reloaded, causing transient `502`s. Standardizing `docker compose exec -T nginx nginx -s reload` immediately after each backend healthcheck passes eliminated upgrade errors (`0` failed requests during rolling upgrades).
-5. **React `AuthContext` async `useEffect` race on initial authenticated queries:** Configuring the bearer token provider inside `useEffect` rather than synchronously during render/state initialization risked firing initial TanStack Query requests before the token header callback was attached, and mutating state inside a `401` callback risked render loops. Wiring `apiClient` auth synchronously and keeping the `401` handler pure eliminated startup `401` races (commit `a48f788`).
+---
+
+## AI-Assisted Workflow & Mistake Log
+
+### Tools Used & Spec-First Guardrails
+
+- **Tools used:** **Gemini**, **Gemini Hydrogen**, and **Gemini Neon** — used for upfront architecture review, task decomposition, code/test generation, and PR review under human-led engineering gates.
+- **Plan and commit architecture first:** High-level design trade-offs, invariants (`R1`–`R6`), and non-goals were agreed before writing application code and committed into the repository as [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`AGENTS.md`](AGENTS.md), and [`.agents/rules/`](.agents/rules/) (`01-backend-and-data-integrity.md`, `02-frontend-console.md`, `03-delivery-security-and-git.md`, `04-coding-standards.md`) so every session operated against the same explicit rules.
+- **Vertically testable task slicing:** Work was decomposed into small GitHub issues where every PR required automated verification (real PostgreSQL concurrency tests, Vitest/Playwright E2E, `scripts/bench.py`, or `scripts/offline_smoke.sh`) before merge.
+
+### Concrete AI Mistakes Caught & Resolved
+
+1. **Architecture — Missed transactional outbox for cross-instance SSE fan-out:** Initial AI design proposals skipped a transactional outbox and suggested more complex or non-durable cross-instance propagation mechanisms (such as an external broker or stateless pub/sub) that either violated the 2-vCPU / 6-GB 3-container air-gap footprint or failed `Last-Event-ID` replay durability across restarts. Overrode the proposal before implementation by locking PostgreSQL `alert_outbox` (written atomically in the alert transaction, polled every 200 ms with `Last-Event-ID` replay) in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md).
+2. **Planning — Initial task breakdown lacked verifiable test gates:** The first AI-generated delivery breakdown grouped tasks broadly without per-slice verification criteria, risking late integration failures across multi-instance `R1`–`R6` concurrency rules and offline UI constraints. Replaced it with vertically sliced issues tied to the 5-tier verification matrix (`./gradlew clean check`, Testcontainers concurrency races, `npm run verify`, `scripts/bench.py`, live Playwright + `@axe-core/playwright`, and `scripts/offline_smoke.sh`).
+3. **Backend performance — Reflexive `@Transactional(readOnly = true)` and Jackson `"[]"` parsing on hot `bbox` reads (`4ffdf77`):** AI-generated read services wrapped single-`SELECT` `JdbcTemplate` queries in `@Transactional(readOnly = true)` and parsed `"[]"` through Jackson on every unzoned asset, pushing concurrent `GET /api/v1/assets?bbox=...` `p95` above the `100 ms` target under `scripts/bench.py`. Removing `@Transactional(readOnly = true)` from single-SELECT reads (`AssetService.listAssets`/`getAsset`, `LiveAssetService.queryViewport`) and adding a zero-allocation fast-path for `null`/blank/`"[]"` `zone_ids` reduced steady-state `bbox` `p95` to `75.8–95.2 ms`.
+4. **Frontend state — Async `useEffect` bearer-token race in `AuthContext` (`a48f788`):** AI-generated `AuthContext` wired `apiClient` authentication inside `useEffect` and mutated React state inside the `401` handler, creating a startup race where initial TanStack Query requests could fire before token attachment and risking render loops. Caught during PR review and fixed by wiring the token callback synchronously and keeping the `401` handler pure.
+5. **Operational resilience — Happy-path outbox poller and Nginx SSE/gzip edge cases (`a10540f`, `ae9f867`):** AI-generated `AlertOutboxSseService.pollOutbox()` lacked shutdown guards and transient `DataAccessException` handling during container restarts (`a10540f`), while enabling Nginx gzip compression risked buffering `text/event-stream` (`ae9f867`). Added a `DisposableBean` `active` flag, bounded error logging, explicit `gzip off; proxy_buffering off;` on `/api/v1/live/events`, and `nginx -s reload` after backend container recreations.
+6. **Live rolling upgrade & schema drift — Missing Nginx `non_idempotent` failover (`HTTP 502`) and hallucinated `points` track key (`1bcefa7`):** Running the clean-room `scripts/offline_smoke.sh` exposed two AI-authored defects: (a) the smoke test asserted `track_res["points"]` instead of `items` from `api/openapi.yaml` (`AssetTrackResponse`), failing with `KeyError: 'points'`; and (b) `deploy/nginx.conf` omitted `non_idempotent` from `proxy_next_upstream`, causing Nginx to skip failover on idempotent `POST /api/v1/reports/batch` when a backend stopped during rolling upgrades (`HTTP 502`). Aligning the key to `items` and adding `max_fails=1 fail_timeout=5s`, `non_idempotent`, and `proxy_next_upstream_tries 2` yielded `1,212` rolling-upgrade requests with `0` errors.
