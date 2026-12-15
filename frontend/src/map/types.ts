@@ -1,4 +1,4 @@
-import type { AssetPosition, TrackPoint, ZoneDefinition } from '../types/api';
+import type { AssetPosition, SourceType, TrackPoint, ZoneDefinition } from '../types/api';
 
 export interface CameraState {
   /** Camera center longitude in unwrapped [0, 360) Pacific coordinates. */
@@ -28,10 +28,13 @@ export interface ScreenPoint {
 
 export type AssetStatusFilter = 'ALL' | 'BREACH' | 'NORMAL';
 
+export type SourceTypeFilter = 'ALL' | SourceType;
+
 export interface MapFilters {
   showRestricted: boolean;
   showAdvisory: boolean;
   statusFilter: AssetStatusFilter;
+  sourceTypeFilter: SourceTypeFilter;
 }
 
 export interface UnwrappedRing {

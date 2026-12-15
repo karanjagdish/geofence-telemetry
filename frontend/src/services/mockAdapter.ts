@@ -11,9 +11,12 @@ import type {
   LoginRequest,
   LoginResponse,
   Role,
+  SourceType,
+  TrackPoint,
   TrackResponse,
   ZoneDefinition,
 } from '../types/api';
+import { deriveSourceType } from '../utils/sourceType';
 import { ApiError } from './apiClient';
 
 export function isMockModeEnabled(): boolean {
@@ -312,6 +315,8 @@ function wrapSignedLon(lon360: number): number {
   return normalized === -180 ? 180 : normalized;
 }
 
+const MOCK_SOURCES = ['SAT-1', 'GND-1', 'MOB-1', 'AIS-2'] as const;
+
 const MOCK_SEEDS: MockAssetSeed[] = Array.from({ length: 600 }, (_, i) => {
   const lon360 = 166.5 + ((i * 1.73) % 16.5);
   const lat = 30.8 + ((i * 0.61) % 10.8);
@@ -323,7 +328,7 @@ const MOCK_SEEDS: MockAssetSeed[] = Array.from({ length: 600 }, (_, i) => {
     lon360,
     speedKn: i % 5 === 0 ? 240 + (i % 80) : 12 + (i % 18),
     headingDeg,
-    source: i % 2 === 0 ? 'SAT-1' : 'AIS-2',
+    source: MOCK_SOURCES[i % MOCK_SOURCES.length] ?? 'SAT-1',
   };
 });
 
@@ -357,6 +362,7 @@ function computeMockAssets(limit: number): AssetPosition[] {
       speedKn: seed.speedKn,
       headingDeg: seed.headingDeg,
       source: seed.source,
+      sourceType: deriveSourceType(seed.source),
       zoneIds: inRestricted ? ['Z-01'] : [],
       updatedAt: now,
     });
@@ -430,7 +436,10 @@ export async function mockGetAsset(assetId: string): Promise<AssetPosition> {
   return found;
 }
 
-export async function mockGetAssetTrack(assetId: string): Promise<TrackResponse> {
+export async function mockGetAssetTrack(
+  assetId: string,
+  sourceTypeFilter?: SourceType,
+): Promise<TrackResponse> {
   const seed = MOCK_SEEDS.find((s) => s.assetId === assetId);
   if (!seed) {
     throw new ApiError({
@@ -442,14 +451,21 @@ export async function mockGetAssetTrack(assetId: string): Promise<TrackResponse>
     });
   }
   const baseMs = Date.now() - 300_000;
-  return {
-    items: Array.from({ length: 6 }, (_, idx) => ({
+  const points: TrackPoint[] = Array.from({ length: 6 }, (_, idx) => {
+    const source = MOCK_SOURCES[idx % MOCK_SOURCES.length] ?? seed.source;
+    return {
       reportId: `mock-trk-${assetId}-${idx}`,
       observedAt: new Date(baseMs + idx * 60_000).toISOString(),
       lat: seed.lat + idx * 0.04,
       lon: wrapSignedLon(seed.lon360 + idx * 0.05),
-      source: seed.source,
-    })),
+      source,
+      sourceType: deriveSourceType(source),
+    };
+  });
+  return {
+    items: sourceTypeFilter
+      ? points.filter((point) => point.sourceType === sourceTypeFilter)
+      : points,
     truncated: false,
   };
 }

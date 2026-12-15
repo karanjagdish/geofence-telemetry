@@ -41,6 +41,8 @@ export interface ProblemDetail {
   instance?: string;
 }
 
+export type SourceType = 'SATELLITE' | 'GROUND' | 'MOBILE' | 'UNKNOWN';
+
 export interface AssetPosition {
   assetId: string;
   kind?: string | null;
@@ -51,6 +53,7 @@ export interface AssetPosition {
   speedKn?: number | null;
   headingDeg?: number | null;
   source?: string | null;
+  sourceType?: SourceType;
   zoneIds?: string[];
   updatedAt?: string;
 }
@@ -74,6 +77,7 @@ export interface TrackPoint {
   lat: number;
   lon: number;
   source?: string | null;
+  sourceType?: SourceType;
 }
 
 export interface TrackResponse {

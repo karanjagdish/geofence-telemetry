@@ -1,4 +1,5 @@
 import type { AssetPosition, TrackPoint, ZoneDefinition } from '../types/api';
+import { resolveSourceType } from '../utils/sourceType';
 import {
   normalizeHeadingDeg,
   preparePolygonRings,
@@ -191,6 +192,7 @@ export class MapCanvasRenderer {
       assets,
       selectedAssetId,
       filters.statusFilter,
+      filters.sourceTypeFilter,
       camera,
       viewport,
     );
@@ -382,6 +384,7 @@ export class MapCanvasRenderer {
     assets: ReadonlyMap<string, AssetPosition>,
     selectedAssetId: string | null,
     statusFilter: MapRenderState['filters']['statusFilter'],
+    sourceTypeFilter: MapRenderState['filters']['sourceTypeFilter'],
     camera: CameraState,
     viewport: ViewportSize,
   ): ScreenMarker[] {
@@ -403,6 +406,12 @@ export class MapCanvasRenderer {
       if (!isSelected) {
         if (statusFilter === 'BREACH' && !isBreach) continue;
         if (statusFilter === 'NORMAL' && isBreach) continue;
+        if (
+          sourceTypeFilter !== 'ALL' &&
+          resolveSourceType(asset.sourceType, asset.source) !== sourceTypeFilter
+        ) {
+          continue;
+        }
       }
 
       if (isSelected) {

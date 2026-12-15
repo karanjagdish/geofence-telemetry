@@ -2,6 +2,7 @@ import type {
   AssetPosition,
   AssetsPage,
   LiveAssetsResponse,
+  SourceType,
   TrackResponse,
 } from '../types/api';
 import { apiRequest } from './apiClient';
@@ -27,6 +28,7 @@ export interface LiveAssetsQuery {
 export interface AssetTrackQuery {
   from?: string;
   to?: string;
+  sourceType?: SourceType;
   limit?: number;
 }
 
@@ -74,11 +76,12 @@ export async function getAssetTrack(
   signal?: AbortSignal,
 ): Promise<TrackResponse> {
   if (isMockModeEnabled()) {
-    return mockGetAssetTrack(assetId);
+    return mockGetAssetTrack(assetId, query.sourceType);
   }
   const params = new URLSearchParams();
   if (query.from) params.set('from', query.from);
   if (query.to) params.set('to', query.to);
+  if (query.sourceType) params.set('sourceType', query.sourceType);
   if (query.limit !== undefined) params.set('limit', String(query.limit));
   const qs = params.toString();
   const suffix = qs ? `?${qs}` : '';
