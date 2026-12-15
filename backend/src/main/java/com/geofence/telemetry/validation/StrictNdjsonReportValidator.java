@@ -181,6 +181,15 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
                     rawLine);
         }
 
+        SourceType sourceType = parseOrDeriveSourceType(root.get("sourceType"), source);
+        if (sourceType == null) {
+            return rejected(
+                    lineNumber,
+                    RejectionCode.INVALID_FIELD,
+                    "Field 'sourceType' must be one of SATELLITE, GROUND, MOBILE, UNKNOWN",
+                    rawLine);
+        }
+
         boolean anomalous = isAnomalous(lat, lon, observedAt, speedKn, headingDeg);
         return new ValidationOutcome.Valid(
                 lineNumber,
@@ -194,6 +203,7 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
                         speedKn,
                         headingDeg,
                         source,
+                        sourceType,
                         anomalous));
     }
 
@@ -256,6 +266,16 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
 
     private static boolean hasInvalidOptionalNumber(JsonNode node, Double parsed) {
         return node != null && !node.isNull() && parsed == null;
+    }
+
+    private static SourceType parseOrDeriveSourceType(JsonNode node, String source) {
+        if (node == null || node.isNull()) {
+            return SourceType.fromSource(source);
+        }
+        if (!node.isTextual()) {
+            return null;
+        }
+        return SourceType.parseExact(node.asText());
     }
 
     private static ValidationOutcome.Rejected rejected(

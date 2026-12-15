@@ -26,7 +26,7 @@ public class IngestRepository {
     private static final String INSERT_REPORTS_SQL =
             """
             INSERT INTO reports (
-                report_id, asset_id, kind, observed_at, lat, lon, speed_kn, heading_deg, source, received_at
+                report_id, asset_id, kind, observed_at, lat, lon, speed_kn, heading_deg, source, source_type, received_at
             )
             SELECT
                 t.report_id,
@@ -38,6 +38,7 @@ public class IngestRepository {
                 t.speed_kn,
                 t.heading_deg,
                 t.source,
+                t.source_type,
                 ?::timestamptz
             FROM unnest(
                 ?::text[],
@@ -48,8 +49,9 @@ public class IngestRepository {
                 ?::float8[],
                 ?::float8[],
                 ?::float8[],
+                ?::text[],
                 ?::text[]
-            ) AS t(report_id, asset_id, kind, observed_at, lat, lon, speed_kn, heading_deg, source)
+            ) AS t(report_id, asset_id, kind, observed_at, lat, lon, speed_kn, heading_deg, source, source_type)
             ON CONFLICT (report_id) DO NOTHING
             RETURNING report_id
             """;
@@ -64,7 +66,7 @@ public class IngestRepository {
     private static final String UPSERT_ASSET_CURRENT_SQL =
             """
             INSERT INTO asset_current (
-                asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, zone_ids, updated_at
+                asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, source_type, zone_ids, updated_at
             )
             SELECT
                 t.asset_id,
@@ -76,6 +78,7 @@ public class IngestRepository {
                 t.speed_kn,
                 t.heading_deg,
                 t.source,
+                t.source_type,
                 t.zone_ids,
                 ?::timestamptz
             FROM unnest(
@@ -88,8 +91,9 @@ public class IngestRepository {
                 ?::float8[],
                 ?::float8[],
                 ?::text[],
+                ?::text[],
                 ?::text[]
-            ) AS t(asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, zone_ids)
+            ) AS t(asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, source_type, zone_ids)
             ON CONFLICT (asset_id) DO UPDATE SET
                 report_id = EXCLUDED.report_id,
                 observed_at = EXCLUDED.observed_at,
@@ -99,6 +103,7 @@ public class IngestRepository {
                 speed_kn = EXCLUDED.speed_kn,
                 heading_deg = EXCLUDED.heading_deg,
                 source = EXCLUDED.source,
+                source_type = EXCLUDED.source_type,
                 zone_ids = EXCLUDED.zone_ids,
                 updated_at = EXCLUDED.updated_at
             WHERE (EXCLUDED.observed_at, EXCLUDED.report_id) > (asset_current.observed_at, asset_current.report_id)
@@ -209,6 +214,7 @@ public class IngestRepository {
         Double[] speedKns = new Double[size];
         Double[] headingDegs = new Double[size];
         String[] sources = new String[size];
+        String[] sourceTypes = new String[size];
 
         for (int i = 0; i < size; i++) {
             ReportRow row = rows.get(i);
@@ -221,6 +227,7 @@ public class IngestRepository {
             speedKns[i] = row.speedKn();
             headingDegs[i] = row.headingDeg();
             sources[i] = row.source();
+            sourceTypes[i] = row.sourceType();
         }
 
         List<String> inserted =
@@ -238,6 +245,7 @@ public class IngestRepository {
                             ps.setArray(8, conn.createArrayOf("float8", speedKns));
                             ps.setArray(9, conn.createArrayOf("float8", headingDegs));
                             ps.setArray(10, conn.createArrayOf("text", sources));
+                            ps.setArray(11, conn.createArrayOf("text", sourceTypes));
                         },
                         (rs, rowNum) -> rs.getString("report_id"));
         return new HashSet<>(inserted);
@@ -279,6 +287,7 @@ public class IngestRepository {
         Double[] speedKns = new Double[size];
         Double[] headingDegs = new Double[size];
         String[] sources = new String[size];
+        String[] sourceTypes = new String[size];
         String[] zoneIds = new String[size];
 
         for (int i = 0; i < size; i++) {
@@ -292,6 +301,7 @@ public class IngestRepository {
             speedKns[i] = row.speedKn();
             headingDegs[i] = row.headingDeg();
             sources[i] = row.source();
+            sourceTypes[i] = row.sourceType();
             zoneIds[i] = row.zoneIdsJson();
         }
 
@@ -309,7 +319,8 @@ public class IngestRepository {
                     ps.setArray(8, conn.createArrayOf("float8", speedKns));
                     ps.setArray(9, conn.createArrayOf("float8", headingDegs));
                     ps.setArray(10, conn.createArrayOf("text", sources));
-                    ps.setArray(11, conn.createArrayOf("text", zoneIds));
+                    ps.setArray(11, conn.createArrayOf("text", sourceTypes));
+                    ps.setArray(12, conn.createArrayOf("text", zoneIds));
                 });
     }
 
@@ -431,7 +442,8 @@ public class IngestRepository {
             double lon,
             Double speedKn,
             Double headingDeg,
-            String source) {}
+            String source,
+            String sourceType) {}
 
     public record AssetCurrentRecord(
             String assetId, String reportId, Instant observedAt, String zoneIdsJson) {}
@@ -446,6 +458,7 @@ public class IngestRepository {
             Double speedKn,
             Double headingDeg,
             String source,
+            String sourceType,
             String zoneIdsJson) {}
 
     public record AlertInsertRow(

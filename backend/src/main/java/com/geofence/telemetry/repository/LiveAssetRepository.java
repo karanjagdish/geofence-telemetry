@@ -14,7 +14,7 @@ public class LiveAssetRepository {
 
     private static final String BASE_COLUMNS =
             """
-            SELECT asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, zone_ids, updated_at
+            SELECT asset_id, report_id, observed_at, lat, lon, kind, speed_kn, heading_deg, source, source_type, zone_ids, updated_at
             FROM asset_current
             """;
 
@@ -87,6 +87,7 @@ public class LiveAssetRepository {
                 rs.getObject("speed_kn", Double.class),
                 rs.getObject("heading_deg", Double.class),
                 rs.getString("source"),
+                rs.getString("source_type"),
                 rs.getString("zone_ids"),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant());
     }
@@ -101,6 +102,7 @@ public class LiveAssetRepository {
             Double speedKn,
             Double headingDeg,
             String source,
+            String sourceType,
             String zoneIdsJson,
             Instant updatedAt) {}
 }

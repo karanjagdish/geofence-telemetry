@@ -27,6 +27,7 @@ public class AssetRepository {
                 speed_kn,
                 heading_deg,
                 source,
+                source_type,
                 zone_ids,
                 updated_at
             FROM asset_current
@@ -49,6 +50,7 @@ public class AssetRepository {
                 speed_kn,
                 heading_deg,
                 source,
+                source_type,
                 zone_ids,
                 updated_at
             FROM asset_current
@@ -70,6 +72,7 @@ public class AssetRepository {
                 speed_kn,
                 heading_deg,
                 source,
+                source_type,
                 zone_ids,
                 updated_at
             FROM asset_current
@@ -123,7 +126,7 @@ public class AssetRepository {
     }
 
     public List<AssetTrackRow> findTrack(
-            String assetId, Instant from, Instant to, int limitPlusOne) {
+            String assetId, Instant from, Instant to, String sourceType, int limitPlusOne) {
         StringBuilder sql =
                 new StringBuilder(
                         """
@@ -132,7 +135,8 @@ public class AssetRepository {
                             observed_at,
                             lat,
                             lon,
-                            source
+                            source,
+                            source_type
                         FROM reports
                         WHERE asset_id = :assetId
                         """);
@@ -144,6 +148,10 @@ public class AssetRepository {
         if (to != null) {
             sql.append(" AND observed_at <= :to");
             params.addValue("to", OffsetDateTime.ofInstant(to, ZoneOffset.UTC));
+        }
+        if (sourceType != null) {
+            appendSourceTypeFilter(sql, sourceType);
+            params.addValue("sourceType", sourceType);
         }
         sql.append(" ORDER BY observed_at ASC, report_id ASC LIMIT :limitPlusOne");
         params.addValue("limitPlusOne", limitPlusOne);
@@ -157,7 +165,26 @@ public class AssetRepository {
                                 rs.getObject("observed_at", OffsetDateTime.class).toInstant(),
                                 rs.getDouble("lat"),
                                 rs.getDouble("lon"),
-                                rs.getString("source")));
+                                rs.getString("source"),
+                                rs.getString("source_type")));
+    }
+
+    private static void appendSourceTypeFilter(StringBuilder sql, String sourceType) {
+        switch (sourceType) {
+            case "SATELLITE" ->
+                    sql.append(
+                            " AND (source_type = :sourceType OR (source_type IS NULL AND starts_with(source, 'SAT')))");
+            case "GROUND" ->
+                    sql.append(
+                            " AND (source_type = :sourceType OR (source_type IS NULL AND starts_with(source, 'GND')))");
+            case "MOBILE" ->
+                    sql.append(
+                            " AND (source_type = :sourceType OR (source_type IS NULL AND starts_with(source, 'MOB')))");
+            case "UNKNOWN" ->
+                    sql.append(
+                            " AND (source_type = :sourceType OR (source_type IS NULL AND (source IS NULL OR (NOT starts_with(source, 'SAT') AND NOT starts_with(source, 'GND') AND NOT starts_with(source, 'MOB')))))");
+            default -> sql.append(" AND source_type = :sourceType");
+        }
     }
 
     private static AssetCurrentRow mapAssetCurrentRow(ResultSet rs) throws SQLException {
@@ -171,6 +198,7 @@ public class AssetRepository {
                 rs.getObject("speed_kn", Double.class),
                 rs.getObject("heading_deg", Double.class),
                 rs.getString("source"),
+                rs.getString("source_type"),
                 rs.getString("zone_ids"),
                 rs.getObject("updated_at", OffsetDateTime.class).toInstant());
     }
@@ -185,9 +213,15 @@ public class AssetRepository {
             Double speedKn,
             Double headingDeg,
             String source,
+            String sourceType,
             String zoneIdsJson,
             Instant updatedAt) {}
 
     public record AssetTrackRow(
-            String reportId, Instant observedAt, double lat, double lon, String source) {}
+            String reportId,
+            Instant observedAt,
+            double lat,
+            double lon,
+            String source,
+            String sourceType) {}
 }

@@ -7,6 +7,7 @@ import com.geofence.telemetry.common.ApiException;
 import com.geofence.telemetry.common.ProblemCode;
 import com.geofence.telemetry.repository.LiveAssetRepository;
 import com.geofence.telemetry.repository.LiveAssetRepository.LiveAssetRow;
+import com.geofence.telemetry.validation.SourceType;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -62,6 +63,7 @@ public class LiveAssetService {
                             row.speedKn(),
                             row.headingDeg(),
                             row.source(),
+                            SourceType.resolve(row.sourceType(), row.source()).name(),
                             parseZoneIds(row.zoneIdsJson()),
                             row.updatedAt()));
         }
@@ -172,6 +174,7 @@ public class LiveAssetService {
             Double speedKn,
             Double headingDeg,
             String source,
+            String sourceType,
             List<String> zoneIds,
             Instant updatedAt) {}
 

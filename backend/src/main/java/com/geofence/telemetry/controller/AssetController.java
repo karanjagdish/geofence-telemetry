@@ -47,8 +47,9 @@ public class AssetController {
             @PathVariable String assetId,
             @RequestParam(name = "from", required = false) String from,
             @RequestParam(name = "to", required = false) String to,
+            @RequestParam(name = "sourceType", required = false) String sourceType,
             @RequestParam(name = "limit", defaultValue = "500") int limit) {
-        AssetTrackPageView track = assetService.getAssetTrack(assetId, from, to, limit);
+        AssetTrackPageView track = assetService.getAssetTrack(assetId, from, to, sourceType, limit);
         List<AssetTrackPointResponse> items =
                 track.items().stream()
                         .map(
@@ -58,7 +59,8 @@ public class AssetController {
                                                 p.observedAt(),
                                                 p.lat(),
                                                 p.lon(),
-                                                p.source()))
+                                                p.source(),
+                                                p.sourceType()))
                         .toList();
         return ResponseEntity.ok(new AssetTrackResponse(items, track.truncated()));
     }
@@ -74,6 +76,7 @@ public class AssetController {
                 view.speedKn(),
                 view.headingDeg(),
                 view.source(),
+                view.sourceType(),
                 view.zoneIds(),
                 view.updatedAt());
     }

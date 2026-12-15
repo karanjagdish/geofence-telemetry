@@ -298,6 +298,7 @@ public class IngestService {
                                 r.speedKn(),
                                 r.headingDeg(),
                                 r.source(),
+                                r.sourceType().name(),
                                 serializeZoneIds(winningReport.allZoneIds())));
             }
         }
@@ -375,7 +376,8 @@ public class IngestService {
                 report.lon(),
                 report.speedKn(),
                 report.headingDeg(),
-                report.source());
+                report.source(),
+                report.sourceType().name());
     }
 
     private void emitSummaryLog(
