@@ -1,7 +1,7 @@
 openapi: 3.0.3
 info:
   title: Geofence Telemetry API
-  version: 1.0.0
+  version: 1.1.0
   description: |
     External HTTP API contract for the Geofence Telemetry service.
 
@@ -149,6 +149,10 @@ paths:
         - { name: assetId, in: path, required: true, schema: { type: string } }
         - { name: from, in: query, schema: { type: string, format: date-time } }
         - { name: to, in: query, schema: { type: string, format: date-time } }
+        - name: sourceType
+          in: query
+          description: Filter track points by source type.
+          schema: { $ref: "#/components/schemas/SourceType" }
         - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 500 } }
       responses:
         "200":
@@ -313,6 +317,9 @@ components:
           properties:
             username: { type: string }
             role: { type: string, enum: [INGEST, OPERATOR, SUPERVISOR] }
+    SourceType:
+      type: string
+      enum: [SATELLITE, GROUND, MOBILE, UNKNOWN]
     Report:
       type: object
       description: One line of the feed.
@@ -327,6 +334,11 @@ components:
         speedKn: { type: number, nullable: true }
         headingDeg: { type: number, nullable: true }
         source: { type: string, nullable: true, example: SAT-2 }
+        sourceType:
+          allOf:
+            - $ref: "#/components/schemas/SourceType"
+          nullable: true
+          description: Optional explicit source type. Derived from source prefix (SAT, GND, MOB, else UNKNOWN) when omitted.
     BatchResult:
       type: object
       required: [received, accepted, duplicates, rejected, rejections]
@@ -362,7 +374,7 @@ components:
             resolved: { type: integer }
     AssetPosition:
       type: object
-      required: [assetId, reportId, observedAt, lat, lon]
+      required: [assetId, reportId, observedAt, lat, lon, sourceType]
       properties:
         assetId: { type: string }
         kind: { type: string, nullable: true }
@@ -373,15 +385,17 @@ components:
         speedKn: { type: number, nullable: true }
         headingDeg: { type: number, nullable: true }
         source: { type: string, nullable: true }
+        sourceType: { $ref: "#/components/schemas/SourceType" }
     TrackPoint:
       type: object
-      required: [reportId, observedAt, lat, lon]
+      required: [reportId, observedAt, lat, lon, sourceType]
       properties:
         reportId: { type: string }
         observedAt: { type: string, format: date-time }
         lat: { type: number }
         lon: { type: number }
         source: { type: string, nullable: true }
+        sourceType: { $ref: "#/components/schemas/SourceType" }
     AlertStatus:
       type: string
       enum: [OPEN, CLAIMED, RESOLVED]
