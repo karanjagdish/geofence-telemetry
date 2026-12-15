@@ -371,7 +371,7 @@ track_req = urllib.request.Request(
 )
 with urllib.request.urlopen(track_req, timeout=15) as resp:
     track_res = json.loads(resp.read().decode("utf-8"))
-points = track_res["points"]
+points = track_res["items"]
 assert len(points) == 1 and points[0]["reportId"] == "smk-sat-01" and points[0]["sourceType"] == "SATELLITE", (
     f"Unexpected SATELLITE track filter result: {track_res}"
 )
@@ -558,7 +558,7 @@ track_req = urllib.request.Request(
     headers={"Authorization": f"Bearer {tok}", "Accept": "application/json"},
 )
 with urllib.request.urlopen(track_req, timeout=15) as resp:
-    points = json.loads(resp.read().decode("utf-8"))["points"]
+    points = json.loads(resp.read().decode("utf-8"))["items"]
 
 ids = [p["reportId"] for p in points]
 assert "roll-v100-legacy" in ids, f"Legacy v1.0.0 SATELLITE row missing after upgrade: {ids}"
