@@ -93,10 +93,7 @@ cp "${SCRIPT_DIR}/docker-compose.yml" "${BUNDLE_DIR}/docker-compose.yml"
 cp "${SCRIPT_DIR}/nginx.conf" "${BUNDLE_DIR}/nginx.conf"
 cp "${SCRIPT_DIR}/.env.example" "${BUNDLE_DIR}/.env.example"
 cp "${SCRIPT_DIR}/users.example.json" "${BUNDLE_DIR}/users.example.json"
-
-if [ -f "${REPO_ROOT}/INSTALL.md" ]; then
-    cp "${REPO_ROOT}/INSTALL.md" "${BUNDLE_DIR}/INSTALL.md"
-fi
+cp "${REPO_ROOT}/INSTALL.md" "${BUNDLE_DIR}/INSTALL.md"
 
 echo "==> Checking per-file size limit (< ${MAX_FILE_BYTES} bytes)"
 while IFS= read -r rel_file; do
