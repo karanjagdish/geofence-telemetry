@@ -192,6 +192,11 @@ class LiveSyncIntegrationTest {
         assertThat(ast2.source()).isNull();
         assertThat(ast2.zoneIds()).isEmpty();
 
+        // The API cursor has millisecond precision while updated_at keeps microseconds, so rows
+        // from the cursor's own millisecond may repeat (clients key by asset). Age the snapshot
+        // rows so "nothing changed since the cursor" is deterministic.
+        jdbcTemplate.update("UPDATE asset_current SET updated_at = updated_at - interval '1 hour'");
+
         // Delta query with cursor -> empty
         ResponseEntity<LiveAssetsResponse> emptyDelta =
                 getLiveAssets(
