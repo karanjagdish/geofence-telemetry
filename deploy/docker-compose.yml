@@ -63,7 +63,7 @@ services:
     volumes:
       - ${USERS_FILE:-./users.example.json}:/config/users.json:ro
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -93,7 +93,7 @@ services:
     volumes:
       - ${USERS_FILE:-./users.example.json}:/config/users.json:ro
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://localhost:8080/health"]
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:8080/health"]
       interval: 10s
       timeout: 3s
       retries: 6
