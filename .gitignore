@@ -5,7 +5,6 @@ seed-users.sample.json
 **/users.json
 .env
 .env.*
-!.env.example
 
 # Local AI mistake scratchpad (keep out of git; summarize into README.md)
 AI_MISTAKES.md
