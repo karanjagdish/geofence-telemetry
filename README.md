@@ -69,9 +69,10 @@ Both the zone dataset (`backend/src/main/resources/data/zones.geojson`) and tele
 
 ```bash
 cp deploy/.env.example deploy/.env
+sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" deploy/.env && rm deploy/.env.bak
 ```
 
-> Ensure `POSTGRES_PASSWORD` and a `JWT_SECRET` of at least 32 bytes are set in `deploy/.env`. The default `USERS_FILE=./users.example.json` mounts sample `INGEST`, `OPERATOR`, and `SUPERVISOR` accounts read-only into both backend containers.
+> The backends refuse to start while `JWT_SECRET` still holds the `CHANGE_ME` placeholder, so the second line replaces it with a random 64-character secret. Also set `POSTGRES_PASSWORD` in `deploy/.env`. The default `USERS_FILE=./users.example.json` mounts sample `INGEST`, `OPERATOR`, and `SUPERVISOR` accounts read-only into both backend containers.
 
 2. Build and start `postgres`, `backend-1`, `backend-2`, and `nginx`:
 

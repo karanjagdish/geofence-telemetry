@@ -38,6 +38,11 @@ public class JwtTokenService {
         if (properties.jwtSecret() == null || properties.jwtSecret().isBlank()) {
             throw new IllegalStateException("JWT_SECRET (app.security.jwt-secret) must be set");
         }
+        // The template value is public, so anyone could mint tokens against a stack left on it.
+        if (properties.jwtSecret().contains("CHANGE_ME")) {
+            throw new IllegalStateException(
+                    "JWT_SECRET still holds the CHANGE_ME placeholder; set a random secret");
+        }
         byte[] secretBytes = properties.jwtSecret().getBytes(StandardCharsets.UTF_8);
         if (secretBytes.length < MIN_SECRET_BYTES) {
             throw new IllegalStateException(
