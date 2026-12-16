@@ -132,7 +132,10 @@ class StrictNdjsonReportValidatorTest {
                 "{\"reportId\":12345,\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
                 "{\"reportId\":\"   \",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
                 "{\"reportId\":\"r1\",\"assetId\":12345,\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
-                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"speedKn\":\"fast\"}"
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"speedKn\":\"fast\"}",
+                "{\"reportId\":\"r1\\u0000\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"kind\":\"AIR\\u0000\"}",
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"source\":\"SAT\\u0000\"}"
             })
     void rejectsInvalidAssetIdReportIdAndOptionalFieldTypes(String line) {
         ValidationOutcome outcome = validator.validateLine(5, line);

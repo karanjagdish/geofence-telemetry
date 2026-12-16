@@ -482,6 +482,35 @@ class IngestIntegrationTest {
                 .contains("telemetry_ingest_batch_duration_seconds");
     }
 
+    @Test
+    void r6NulCharactersInValidJsonAreRejectedWithoutFailingTheBatch() {
+        String ingestToken = login("feed", "test-ingest-password");
+        // JSON \u0000 escapes decode to U+0000, which PostgreSQL text columns cannot store.
+        String batch =
+                String.join(
+                        "\n",
+                        reportJson("r6-nul-ok", "AST-610", "2026-11-02T06:00:01.000Z", 10.0, 10.0),
+                        "{\"reportId\":\"r6-nul\\u0000\",\"assetId\":\"AST-611\",\"observedAt\":\"2026-11-02T06:00:01.000Z\",\"lat\":10.0,\"lon\":10.0}",
+                        "{\"reportId\":\"r6-nul-src\",\"assetId\":\"AST-612\",\"observedAt\":\"2026-11-02T06:00:01.000Z\",\"lat\":10.0,\"lon\":10.0,\"source\":\"SAT\\u0000\"}");
+
+        ResponseEntity<BatchResultResponse> response = postBatch(ingestToken, NDJSON, batch);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        BatchResultResponse body = response.getBody();
+        assertThat(body).isNotNull();
+        assertThat(body.accepted()).isEqualTo(1);
+        assertThat(body.rejected()).isEqualTo(2);
+        assertThat(body.rejections())
+                .extracting(BatchResultResponse.BatchRejectionItem::code)
+                .containsOnly("INVALID_FIELD");
+        assertThat(jdbcTemplate.queryForList("SELECT report_id FROM reports", String.class))
+                .containsExactly("r6-nul-ok");
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT count(*) FROM rejected_reports", Integer.class))
+                .isEqualTo(2);
+    }
+
     private <T> List<T> runConcurrently(int threads, ConcurrentTask<T> task) throws Exception {
         CountDownLatch ready = new CountDownLatch(threads);
         CountDownLatch start = new CountDownLatch(1);

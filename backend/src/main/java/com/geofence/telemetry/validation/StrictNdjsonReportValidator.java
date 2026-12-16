@@ -120,11 +120,13 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
                     rawLine);
         }
         String reportId = reportIdNode.asText();
-        if (reportId.isBlank() || reportId.length() > MAX_REPORT_ID_LENGTH) {
+        if (reportId.isBlank()
+                || reportId.length() > MAX_REPORT_ID_LENGTH
+                || containsNul(reportId)) {
             return rejected(
                     lineNumber,
                     RejectionCode.INVALID_FIELD,
-                    "Field 'reportId' must be non-blank and at most 64 characters",
+                    "Field 'reportId' must be non-blank, at most 64 characters and free of NUL",
                     rawLine);
         }
 
@@ -150,7 +152,7 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
             return rejected(
                     lineNumber,
                     RejectionCode.INVALID_FIELD,
-                    "Field 'kind' must be a string of at most 32 characters",
+                    "Field 'kind' must be a string of at most 32 characters without NUL",
                     rawLine);
         }
 
@@ -177,7 +179,7 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
             return rejected(
                     lineNumber,
                     RejectionCode.INVALID_FIELD,
-                    "Field 'source' must be a string of at most 128 characters",
+                    "Field 'source' must be a string of at most 128 characters without NUL",
                     rawLine);
         }
 
@@ -249,7 +251,12 @@ public final class StrictNdjsonReportValidator implements ReportValidator {
             return null;
         }
         String value = node.asText();
-        return value.length() <= maxLength ? value : null;
+        return value.length() <= maxLength && !containsNul(value) ? value : null;
+    }
+
+    // PostgreSQL text cannot store U+0000; letting it through fails the whole batch insert (R6).
+    private static boolean containsNul(String value) {
+        return value.indexOf('\u0000') >= 0;
     }
 
     private static boolean hasInvalidOptionalText(JsonNode node, String parsed) {
