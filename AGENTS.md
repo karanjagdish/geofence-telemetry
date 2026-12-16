@@ -13,7 +13,7 @@ Read `docs/ARCHITECTURE.md` and follow all conventions in `.agents/rules/` (incl
 - `.agents/rules/` — Mandatory backend, frontend, delivery/security, and SOLID coding rules.
 - `backend/` — Java 21, Spring Boot 3.3 MVC + Virtual Threads, Gradle (`./gradlew`), Flyway, Spring `JdbcTemplate` (zero JPA/Hibernate), JTS (`jts-core`), stateless HMAC-SHA256 bearer auth, internal Actuator/Micrometer (`:8081`).
 - `frontend/` — React 18 + TypeScript (`strict: true`) + Vite + CSS Modules (`*.module.css`) + `tokens.css` + TanStack Query; zero runtime external requests; pure HTML5 `<canvas>` map with bundled static Natural Earth land GeoJSON in unwrapped `[0, 360)` Pacific coordinates; dev-gated `src/utils/logger.ts`.
-- `deploy/` — `docker-compose.yml`, `nginx.conf`, `.env.example`, `users.example.json`, and `build-bundle.sh`.
+- `deploy/` — `docker-compose.yml`, `nginx.conf`, `env.example`, `users.example.json`, `sql/cr1-*.sql` (CR-1 operator scripts), and `build-bundle.sh`.
 - `scripts/` — Zero-dependency Python benchmark harness (`bench.py`) and clean-room offline smoke script (`offline_smoke.sh`).
 - `INSTALL.md` — Air-gapped install and rolling-upgrade instructions (also copied into offline bundle).
 

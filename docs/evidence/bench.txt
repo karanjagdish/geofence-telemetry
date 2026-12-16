@@ -1,0 +1,14 @@
+# scripts/bench.py against the same stack (4 ingest connections, 200 concurrent bbox reads)
+
+Target: http://localhost:18080
+Authenticating INGEST and OPERATOR accounts...
+Generating 40 synthetic batches x 500 lines across 3000 Pacific assets...
+
+=== Benchmark Results ===
+Batches sent       : 40 (connections=4)
+Ingest duration    : 2.331 s
+Sustained ingest   : 8578.8 lines/sec (threshold >= 2000.0)
+Lines summary      : received=20000, accepted=20000, duplicates=0, rejected=0
+BBox reads (200/200) : p50=18.87 ms, p95=93.34 ms, p99=240.81 ms, max=249.15 ms (threshold p95 <= 100.0 ms)
+
+BENCHMARK PASSED.

@@ -16,10 +16,12 @@ Usage: scripts/offline_smoke.sh [options]
 Clean-room verification of an air-gapped geofence-telemetry bundle containing
 both v1.0.0 and v1.1.0 archives:
   1. Verifies SHA256SUMS and < 2 GB per-file size limits.
-  2. Copies bundle to an isolated temp directory with alternate users.json & .env.
+  2. Copies bundle to an isolated temp directory with an alternate users.json.
   3. Optionally purges local geofence-* images (--purge-images) and loads *.tar.gz.
-  4. Tests fresh v1.1.0 boot (/health, alternate auth, ingest, sourceType filter, 404 /actuator).
-  5. Tests live v1.0.0 -> v1.1.0 rolling upgrade under active ingest/read traffic (0 errors).
+  4. Fresh v1.1.0 start as in INSTALL.md (a): auth, ingest, sourceType filter, 404 /actuator.
+  5. v1.0.0 start as in INSTALL.md (b), then every CR-1 step of INSTALL.md (c) (expand,
+     backend-1, a rollback and re-upgrade, backend-2, console, backfill, contract)
+     under continuous ingest, read and console traffic, asserting 0 failed requests.
 
 Options:
   --bundle-dir <path>   Path to offline bundle directory (default: ./dist-bundle)
@@ -92,7 +94,11 @@ REQUIRED_FILES=(
     "SHA256SUMS"
     "docker-compose.yml"
     "nginx.conf"
-    ".env.example"
+    "env.example"
+    "cr1-1-expand.sql"
+    "cr1-2-backfill.sql"
+    "cr1-3-contract.sql"
+    "cr1-3-contract-rollback.sql"
     "users.example.json"
     "INSTALL.md"
     "postgres-16.6-alpine.tar.gz"
@@ -169,54 +175,35 @@ cat > "${WORK_DIR}/users.json" <<EOF
     }
 ]
 EOF
-chmod 600 "${WORK_DIR}/users.json"
 
-write_env_file() {
-    local b1_tag="$1"
-    local b2_tag="$2"
-    local fe_tag="$3"
-    cat > "${WORK_DIR}/.env" <<EOF
-COMPOSE_PROJECT_NAME=${PROJECT_NAME}
-BACKEND_1_TAG=${b1_tag}
-BACKEND_2_TAG=${b2_tag}
-FRONTEND_TAG=${fe_tag}
-HTTP_PORT=${HTTP_PORT}
-POSTGRES_DB=geofence
-POSTGRES_USER=geofence
-POSTGRES_PASSWORD=SmokePgPass!2026#99
-JWT_SECRET=smoke-test-jwt-secret-key-at-least-64-bytes-long-0123456789abcdef
-JWT_EXPIRES_IN_SEC=28800
-USERS_FILE=./users.json
-DB_POOL_MAX_SIZE=15
-JAVA_OPTS=-Xms256m -Xmx768m
-LOG_LEVEL=INFO
-EOF
+# The helpers below run the same commands INSTALL.md gives an operator.
+
+# .env = env.example + two secrets generated inside the bundled postgres image.
+make_env() {
+    docker run --rm --network none --entrypoint sh postgres:16.6-alpine -c \
+        'for k in POSTGRES_PASSWORD JWT_SECRET; do echo "$k=$(head -c 32 /dev/urandom | od -An -tx1 | tr -d " \n")"; done' \
+        | cat "${WORK_DIR}/env.example" - > "${WORK_DIR}/.env"
+    # Harness-only overrides; the last value for a key wins.
+    append_env "COMPOSE_PROJECT_NAME=${PROJECT_NAME}" "HTTP_PORT=${HTTP_PORT}"
 }
 
-set_env_var() {
-    local key="$1"
-    local val="$2"
-    python3 - "${WORK_DIR}/.env" "$key" "$val" <<'PY'
-import sys
-path, key, val = sys.argv[1], sys.argv[2], sys.argv[3]
-lines = open(path, "r", encoding="utf-8").read().splitlines()
-out = []
-found = False
-for line in lines:
-    if line.startswith(f"{key}="):
-        out.append(f"{key}={val}")
-        found = True
-    else:
-        out.append(line)
-if not found:
-    out.append(f"{key}={val}")
-with open(path, "w", encoding="utf-8") as fh:
-    fh.write("\n".join(out) + "\n")
-PY
+append_env() {
+    printf '%s\n' "$@" >> "${WORK_DIR}/.env"
 }
 
 compose_cmd() {
-    docker compose -f "${WORK_DIR}/docker-compose.yml" --env-file "${WORK_DIR}/.env" "$@"
+    (cd "${WORK_DIR}" && docker compose "$@")
+}
+
+run_sql() {
+    compose_cmd exec -T postgres psql -v ON_ERROR_STOP=1 -U geofence -d geofence < "${WORK_DIR}/$1"
+}
+
+upgrade_backend() {
+    local service="$1" tag="$2" key="$3"
+    append_env "${key}=${tag}"
+    compose_cmd up -d --no-deps --wait "${service}"
+    compose_cmd exec -T nginx nginx -s reload
 }
 
 wait_for_external_health() {
@@ -229,19 +216,6 @@ wait_for_external_health() {
     done
     echo "ERROR: timed out waiting for ${url}" >&2
     compose_cmd logs --tail=50 >&2 || true
-    return 1
-}
-
-wait_for_service_health() {
-    local service="$1"
-    for _ in $(seq 1 60); do
-        if compose_cmd exec -T "$service" curl -fsS http://localhost:8080/health >/dev/null 2>&1; then
-            return 0
-        fi
-        sleep 2
-    done
-    echo "ERROR: timed out waiting for service '${service}' health" >&2
-    compose_cmd logs --tail=50 "$service" >&2 || true
     return 1
 }
 
@@ -263,12 +237,10 @@ done
 
 BASE_URL="http://127.0.0.1:${HTTP_PORT}"
 
-echo "==> Step 4: Phase A — Fresh v1.1.0 air-gapped boot & functional verification"
-write_env_file "1.1.0" "1.1.0" "1.1.0"
-compose_cmd up -d --no-build
+echo "==> Step 4: Phase A — fresh v1.1.0 start (INSTALL.md a) and functional checks"
+make_env
+compose_cmd up -d --wait
 wait_for_external_health
-wait_for_service_health backend-1
-wait_for_service_health backend-2
 
 actuator_status="$(curl -s -o /dev/null -w '%{http_code}' "${BASE_URL}/actuator/prometheus")"
 if [ "${actuator_status}" != "404" ]; then
@@ -277,7 +249,7 @@ if [ "${actuator_status}" != "404" ]; then
 fi
 echo "    External /actuator/prometheus returned HTTP 404 (blocked at Nginx)"
 
-compose_cmd exec -T backend-1 curl -fsS http://localhost:8081/actuator/prometheus | grep -q "telemetry_ingest_lines"
+compose_cmd exec -T backend-1 wget -qO- http://127.0.0.1:8081/actuator/prometheus | grep -q "telemetry_ingest_lines"
 echo "    Internal backend-1:8081/actuator/prometheus reachable"
 
 curl -fsS "${BASE_URL}/" | grep -qi "<title>"
@@ -345,8 +317,7 @@ ndjson = "\n".join([
         "lon": 168.42,
         "speedKn": 13.0,
         "headingDeg": 95.0,
-        "source": "CUSTOM-SRC",
-        "sourceType": "MOBILE",
+        "source": "MOB-SMK",
     }),
 ]) + "\n"
 
@@ -380,12 +351,11 @@ PY
 
 compose_cmd down -v --remove-orphans
 
-echo "==> Step 5: Phase B — Live v1.0.0 -> v1.1.0 rolling upgrade under active traffic"
-write_env_file "1.0.0" "1.0.0" "1.0.0"
-compose_cmd up -d --no-build
+echo "==> Step 5: Phase B — v1.0.0 start (INSTALL.md b), then the CR-1 upgrade (INSTALL.md c) under traffic"
+make_env
+append_env BACKEND_1_TAG=1.0.0 BACKEND_2_TAG=1.0.0 FRONTEND_TAG=1.0.0
+compose_cmd up -d --wait
 wait_for_external_health
-wait_for_service_health backend-1
-wait_for_service_health backend-2
 
 # Seed a legacy v1.0.0 report (persisted with source_type = NULL after V2 expand)
 python3 - "${BASE_URL}" "${ALT_INGEST_USER}" "${ALT_INGEST_PASS}" <<'PY'
@@ -490,6 +460,12 @@ while not os.path.exists(stop_file):
                 errors.append(f"read status={resp.status}")
             else:
                 ok_requests += 1
+
+        with urllib.request.urlopen(f"{base_url}/", timeout=10) as resp:
+            if resp.status != 200 or b"<title>" not in resp.read():
+                errors.append(f"console status={resp.status}")
+            else:
+                ok_requests += 1
     except Exception as exc:
         errors.append(str(exc))
     time.sleep(0.05)
@@ -502,20 +478,45 @@ TRAFFIC_PID=$!
 # Allow steady v1.0.0 traffic to start
 sleep 2
 
-echo "    Upgrading backend-1 -> v1.1.0 (triggers V2 expand migration)"
-set_env_var BACKEND_1_TAG 1.1.0
-compose_cmd up -d --no-build --no-deps backend-1
-wait_for_service_health backend-1
-compose_cmd exec -T nginx nginx -s reload
+echo "    CR-1 step 1: expand (column + concurrent index) while all instances run v1.0.0"
+run_sql cr1-1-expand.sql
 
-# Let mixed v1.1.0 (backend-1) + v1.0.0 (backend-2) run under traffic
+echo "    CR-1 step 2: backend-1 -> v1.1.0 (V2 adds NOT VALID checks)"
+upgrade_backend backend-1 1.1.0 BACKEND_1_TAG
 sleep 4
 
-echo "    Upgrading backend-2 -> v1.1.0"
-set_env_var BACKEND_2_TAG 1.1.0
-compose_cmd up -d --no-build --no-deps backend-2
-wait_for_service_health backend-2
-compose_cmd exec -T nginx nginx -s reload
+echo "    Rollback rehearsal: backend-1 -> v1.0.0 and back to v1.1.0"
+upgrade_backend backend-1 1.0.0 BACKEND_1_TAG
+sleep 4
+upgrade_backend backend-1 1.1.0 BACKEND_1_TAG
+sleep 4
+
+echo "    CR-1 step 3: backend-2 -> v1.1.0"
+upgrade_backend backend-2 1.1.0 BACKEND_2_TAG
+sleep 2
+
+echo "    CR-1 step 4: console -> v1.1.0 (console-sync, nginx keeps running)"
+append_env FRONTEND_TAG=1.1.0
+compose_cmd run --rm console-sync
+served_index="$(curl -fsS "${BASE_URL}/")"
+expected_index="$(docker run --rm --entrypoint cat geofence-frontend:1.1.0 /usr/share/nginx/html/index.html)"
+if [ "${served_index}" != "${expected_index}" ]; then
+    echo "ERROR: console is not serving the v1.1.0 index.html after console-sync" >&2
+    exit 1
+fi
+echo "    Console now serves the v1.1.0 build"
+
+echo "    CR-1 step 5: backfill"
+run_sql cr1-2-backfill.sql
+
+echo "    CR-1 step 6: contract (source_type NOT NULL)"
+run_sql cr1-3-contract.sql
+not_null="$(compose_cmd exec -T postgres psql -At -U geofence -d geofence -c \
+    "SELECT string_agg(table_name || '=' || is_nullable, ',' ORDER BY table_name) FROM information_schema.columns WHERE column_name = 'source_type'")"
+if [ "${not_null}" != "asset_current=NO,reports=NO" ]; then
+    echo "ERROR: expected source_type NOT NULL on both tables, got ${not_null}" >&2
+    exit 1
+fi
 
 sleep 2
 touch "${STOP_TRAFFIC_FILE}"
@@ -527,15 +528,10 @@ import json
 import sys
 
 status = json.load(open(sys.argv[1], "r", encoding="utf-8"))
-assert status["ok_requests"] > 20, f"Expected >20 live requests during upgrade, got {status}"
-assert len(status["errors"]) == 0, f"Rolling upgrade traffic errors: {status['errors'][:5]}"
-print(f"    Rolling backend upgrade traffic passed ({status['ok_requests']} requests, 0 errors)")
+assert status["ok_requests"] > 100, f"Expected >100 live requests during upgrade, got {status}"
+assert len(status["errors"]) == 0, f"Upgrade traffic errors: {status['errors'][:5]}"
+print(f"    CR-1 upgrade traffic passed ({status['ok_requests']} requests, 0 errors)")
 PY
-
-echo "    Upgrading nginx -> v1.1.0"
-set_env_var FRONTEND_TAG 1.1.0
-compose_cmd up -d --no-build --no-deps nginx
-wait_for_external_health
 
 python3 - "${BASE_URL}" "${ALT_OP_USER}" "${ALT_OP_PASS}" <<'PY'
 import json

@@ -168,6 +168,10 @@ test.describe('Geofence Telemetry Console E2E', () => {
   test('5. Performance & cleanliness: zero console errors, zero pageerrors, long tasks < 200ms', async ({
     page,
   }) => {
+    // E2E_OBSERVE_MS keeps the console open under live load (e.g. during replay.py --speed 5)
+    // before the long-task budget is checked; 0 runs the short interaction-only check.
+    const observeMs = Number(process.env.E2E_OBSERVE_MS ?? 0);
+    test.setTimeout(45_000 + observeMs);
     const pageErrors: string[] = [];
     const consoleErrors: string[] = [];
 
@@ -212,10 +216,18 @@ test.describe('Geofence Telemetry Console E2E', () => {
       await expect(page.getByText(/Track polyline:/)).toBeVisible();
     }
 
+    if (observeMs > 0) {
+      await page.waitForTimeout(observeMs);
+    }
+
     const longTasks = await page.evaluate(
       () => (window as unknown as { __longTasks?: number[] }).__longTasks ?? [],
     );
     const overBudget = longTasks.filter((duration) => duration >= 200);
+    test.info().annotations.push({
+      type: 'long-tasks',
+      description: `observed ${observeMs} ms: ${longTasks.length} long tasks, max ${Math.round(Math.max(0, ...longTasks))} ms`,
+    });
 
     expect(pageErrors).toEqual([]);
     expect(consoleErrors).toEqual([]);

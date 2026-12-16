@@ -1,0 +1,30 @@
+# replay.py against the v1.1.0 bundle images (fresh database, seed users file)
+# Apple Silicon laptop, Docker Desktop, linux/amd64 images under emulation
+
+## Run 1: --speed 5 (console open in Playwright at the same time, see console-long-tasks.txt)
+   221750 lines sent,  212745 accepted,   8172 duplicates,   833 rejected, 1500 lines/s
+done: 225748 lines in 150.4 s (1501 lines/s)
+{"batches": 903, "received": 225748, "accepted": 215965, "duplicates": 8920, "rejected": 863, "httpErrors": 0, "retries": 0, "failedBatches": 0}
+
+## Run 2: --speed max (every line already delivered once)
+done: 225748 lines in 4.4 s (50964 lines/s)
+{"batches": 903, "received": 225748, "accepted": 0, "duplicates": 224885, "rejected": 863, "httpErrors": 0, "retries": 0, "failedBatches": 0}
+
+## GET /api/v1/stats after both runs
+{"received":451496,"accepted":215965,"duplicates":233805,"rejected":1726,"assets":3000,"alerts":{"open":253,"claimed":0,"resolved":0}}
+
+## Rejections by code over both runs (863 per run)
+        code        | count 
+--------------------+-------
+ MALFORMED_JSON     |   562
+ INVALID_COORDINATE |   444
+ MISSING_FIELD      |   440
+ INVALID_TIMESTAMP  |   220
+ INVALID_FIELD      |    60
+(5 rows)
+
+ null_source_type | reports 
+------------------+---------
+                0 |  215965
+(1 row)
+

@@ -1,0 +1,35 @@
+==> Step 1: Checking required bundle files, <2GB cap, and SHA256SUMS in dist-bundle
+INSTALL.md: OK
+cr1-1-expand.sql: OK
+cr1-2-backfill.sql: OK
+cr1-3-contract-rollback.sql: OK
+cr1-3-contract.sql: OK
+docker-compose.yml: OK
+env.example: OK
+geofence-backend-1.0.0.tar.gz: OK
+geofence-backend-1.1.0.tar.gz: OK
+geofence-frontend-1.0.0.tar.gz: OK
+geofence-frontend-1.1.0.tar.gz: OK
+nginx.conf: OK
+postgres-16.6-alpine.tar.gz: OK
+users.example.json: OK
+==> Step 2: Staging isolated bundle copy in <tmp-dir>
+==> Step 3a: Purging existing local geofence-* images (--purge-images)
+==> Step 3b: Loading container archives from <tmp-dir>
+==> Step 4: Phase A — fresh v1.1.0 start (INSTALL.md a) and functional checks
+    External /actuator/prometheus returned HTTP 404 (blocked at Nginx)
+    Internal backend-1:8081/actuator/prometheus reachable
+    Frontend console HTML served at http://127.0.0.1:18080/
+    Fresh v1.1.0 auth, ingest, and sourceType track filter verified
+==> Step 5: Phase B — v1.0.0 start (INSTALL.md b), then the CR-1 upgrade (INSTALL.md c) under traffic
+    CR-1 step 1: expand (column + concurrent index) while all instances run v1.0.0
+    CR-1 step 2: backend-1 -> v1.1.0 (V2 adds NOT VALID checks)
+    Rollback rehearsal: backend-1 -> v1.0.0 and back to v1.1.0
+    CR-1 step 3: backend-2 -> v1.1.0
+    CR-1 step 4: console -> v1.1.0 (console-sync, nginx keeps running)
+    Console now serves the v1.1.0 build
+    CR-1 step 5: backfill
+    CR-1 step 6: contract (source_type NOT NULL)
+    CR-1 upgrade traffic passed (4161 requests, 0 errors)
+    Post-upgrade SATELLITE track query verified (500 rows including legacy v1.0.0)
+==> CLEAN-ROOM OFFLINE SMOKE TEST PASSED.

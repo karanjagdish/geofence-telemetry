@@ -1,79 +1,57 @@
-# CR-1 Zero-Downtime Migration Plan (`sourceType`)
+# CR-1: `sourceType` (v1.0.0 → v1.1.0)
 
-**Change:** Introduce canonical `sourceType` (`SATELLITE | GROUND | MOBILE | UNKNOWN`) across telemetry ingest (`POST /api/v1/reports/batch`), current state (`asset_current`), track history (`GET /api/v1/assets/{assetId}/track?sourceType=...`), and the operator console (`v1.0.0 -> v1.1.0`).
+**Change:** every report gets a mandatory `source_type`, derived from `source`. `SAT…` maps to `SATELLITE`, `GND…` to `GROUND` and `MOB…` to `MOBILE`; anything else, or no source, maps to `UNKNOWN`. The track endpoint returns it and filters on it.
 
----
+**Constraints:** 500M rows under constant writes, and instances upgraded one at a time. No downtime, no failed requests, no long lock, and every step reversible.
 
-## 1. Expand / Contract Sequence
+**Approach:** expand → instances → backfill → contract. Flyway runs in a transaction at every instance start, before the instance serves traffic. It therefore keeps only the short expand (V2), run with `lock_timeout 5s`: on a lock wait it fails and the container retries, rather than queueing traffic. Three kinds of work stay out of Flyway and go into operator scripts in `deploy/sql`:
 
-| Phase | Action | Schema / Runtime State |
-| :--- | :--- | :--- |
-| **1. Pre-Expand (Prod 500M+ rows)** | Out-of-band `CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_reports_asset_source_type_observed_report ON reports (asset_id, source_type, observed_at, report_id);` | No write blocking; Flyway `V2` skips index creation via `IF NOT EXISTS`. |
-| **2. Expand (`V2__add_source_type.sql`)** | Add nullable `source_type TEXT` to `reports` and `asset_current`; add `CHECK (...) NOT VALID` constraints (`chk_reports_source_type`, `chk_asset_current_source_type`). | Metadata-only DDL; `v1.0.0` and `v1.1.0` run side by side safely. |
-| **3. Rolling App Rollout (`v1.1.0`)** | Upgrade `backend-1` -> `nginx -s reload` -> `backend-2` + `nginx`. `v1.1.0` writes `source_type` on all new rows and resolves legacy `NULL` rows on read. | All new writes populate `source_type`; zero downtime. |
-| **4. Throttled Backfill** | Keyset-batched `UPDATE` of `source_type` where `source_type IS NULL` on `reports` and `asset_current` (see Section 4). | Controlled I/O and WAL; autovacuum keeps up. |
-| **5. Contract (Post-Backfill)** | `ALTER TABLE ... VALIDATE CONSTRAINT ...` followed by `SET NOT NULL` (optional `NOT NULL` check pattern for zero table-scan lock). | Constraints validated across 100% of rows without blocking traffic. |
+- `CREATE INDEX CONCURRENTLY`, which can't run in a transaction;
+- an hours-long backfill;
+- the contract, which may only run once no v1.0.0 instance remains, something an instance cannot know.
 
----
+INSTALL.md (c) has the exact commands. `scripts/offline_smoke.sh` runs all of them, plus a rollback and re-upgrade of backend-1, under continuous ingest, read and console traffic, and asserts zero failed requests.
 
-## 2. PostgreSQL 16 Lock Impact Analysis
+## Steps
 
-Flyway wraps migrations in a transaction, where `CREATE INDEX CONCURRENTLY` is forbidden by PostgreSQL. On large production tables (`500M` rows), `idx_reports_asset_source_type_observed_report` must be created out-of-band before `V2` runs so the `CREATE INDEX IF NOT EXISTS` inside `V2__add_source_type.sql` becomes an instant metadata check.
+| # | Step | Locks, duration | Verify | Roll back |
+|---|---|---|---|---|
+| 1 | **Expand** (`cr1-1-expand.sql`, all on v1.0.0): `ADD COLUMN IF NOT EXISTS source_type` on both tables; `CREATE INDEX CONCURRENTLY` on `(asset_id, source_type, observed_at, report_id)`. | ADD COLUMN: `ACCESS EXCLUSIVE`, catalog only, about 1 ms. Index: `SHARE UPDATE EXCLUSIVE`, so reads and writes go on. 3.5 s per 2M rows measured; at 500M about 15 min if linear, up to 1 h with the sort spilling to disk. | `expand complete`; index `indisvalid`. A re-run drops an invalid index left by an interrupted run. | `DROP INDEX CONCURRENTLY` and `DROP COLUMN` (catalog only). Only before step 2. |
+| 2 | **backend-1 → 1.1.0**: V2 adds `CHECK (source_type IN (…)) NOT VALID` to both tables; its index and column statements are no-ops after step 1. Then reload nginx. | Two catalog-only `ACCESS EXCLUSIVE` locks and a momentary `SHARE` lock for the index-exists check; milliseconds. During the restart nginx retries on backend-2. | `docker compose ps`: healthy on 1.1.0; V2 successful in `flyway_schema_history`; ingest counts rising. | Tag back to 1.0.0, recreate, reload nginx. v1.0.0 ignores the column, and its Flyway ignores the newer V2. |
+| 3 | **backend-2 → 1.1.0**, then reload nginx. | None; V2 is already applied. | As step 2. | As step 2. |
+| 4 | **Console**: `console-sync` copies the 1.1.0 build into nginx's volume: new hashed assets first, then `index.html`. nginx keeps running. | None. | `/` serves the 1.1.0 `index.html`. | `console-sync` with `FRONTEND_TAG=1.0.0`. |
+| 5 | **Backfill** (`cr1-2-backfill.sql`, all on 1.1.0): fills NULL `reports` rows in `report_id` order; recomputes `asset_current` rows a v1.0.0 in-place update left stale. | Row locks only: at most 5,000 `reports` rows per transaction (about 0.3 s each) and one `asset_current` row at a time. Ingest never updates `reports`, so the two cannot deadlock. | Ends with `reports_null 0` and `asset_current_null 0`. | Nothing to undo (values are derived). Ctrl-C stops it; a re-run resumes. |
+| 6 | **Contract** (`cr1-3-contract.sql`): `CHECK (source_type IS NOT NULL) NOT VALID`, validate it and the V2 checks, `SET NOT NULL`, drop the helper. | ADD, SET NOT NULL and DROP: catalog only, milliseconds. The validated check spares SET NOT NULL its scan. VALIDATE: `SHARE UPDATE EXCLUSIVE` scans that block nothing; 0.4 s per 2M rows, roughly 10–30 min at 500M. | `contract complete`; `is_nullable = NO` on both tables. | `cr1-3-contract-rollback.sql` (`DROP NOT NULL`, catalog only), then steps 4, 3 and 2 back to 1.0.0. |
 
-| DDL Statement | Lock Acquired | Table Scan / Rewrite? | Production Safety Notes |
-| :--- | :--- | :--- | :--- |
-| `ALTER TABLE ... ADD COLUMN source_type TEXT` (nullable, no default) | `ACCESS EXCLUSIVE` (brief metadata update) | No | Safe with `lock_timeout = '2s'` and retry loop; completes in `< 5 ms`. |
-| `ADD CONSTRAINT ... CHECK (...) NOT VALID` | `SHARE ROW EXCLUSIVE` (blocks concurrent writes briefly for catalog check, allows reads) | No | Safe; `NOT VALID` skips full-table scan while enforcing new/updated rows immediately. |
-| `CREATE INDEX CONCURRENTLY IF NOT EXISTS ...` (out-of-band) | `SHARE UPDATE EXCLUSIVE` (allows concurrent reads and writes) | Yes (2 passes, non-blocking) | Safe for 500M rows; requires 2–3x maintenance work mem and monitoring for invalid indexes. |
-| `ALTER TABLE ... VALIDATE CONSTRAINT ...` | `SHARE UPDATE EXCLUSIVE` (allows concurrent reads and writes) | Yes (read-only scan) | Safe after backfill completes; never blocks `SELECT`, `INSERT`, or `UPDATE`. |
-| `ALTER TABLE ... ALTER COLUMN source_type SET NOT NULL` | `ACCESS EXCLUSIVE` (full scan unless PG proves not-null via valid `CHECK (source_type IS NOT NULL)`) | Yes unless backed by validated `IS NOT NULL` check | Add `CHECK (source_type IS NOT NULL) NOT VALID`, validate with `SHARE UPDATE EXCLUSIVE`, then `SET NOT NULL` (or keep validated check). |
+Every exclusive lock is catalog-only and taken with `lock_timeout 2s`, so it fails fast rather than queue live queries behind a long transaction. All scripts are safe to re-run.
 
----
+## Before the final step
 
-## 3. Mixed-Version Compatibility (`v1.0.0` + `v1.1.0`)
+- Both backends run 1.1.0. After step 6 a v1.0.0 insert fails, because it writes no `source_type`.
+- The backfill has reported `0`/`0`.
+- No v1.0.0 instance starts again until `cr1-3-contract-rollback.sql` has run.
 
-During a rolling upgrade, `backend-1` (`v1.1.0`) and `backend-2` (`v1.0.0`) process requests concurrently against the `V2` schema:
+## Backfill at 500 million rows
 
-1. **`v1.0.0` writes to `V2` schema:** `v1.0.0` `INSERT` / `UPSERT` statements omit `source_type`, so PostgreSQL stores `NULL`. Because `source_type` is nullable and SQL `CHECK (source_type IN (...))` evaluates `NULL` as `UNKNOWN` (permitted), `v1.0.0` ingest succeeds without error.
-2. **`v1.1.0` reads legacy or `v1.0.0`-written rows:** `SourceType.resolve(persistedSourceType, rawSource)` returns the persisted enum when valid and falls back to `SourceType.fromSource(rawSource)` (`SAT* -> SATELLITE`, `GND* -> GROUND`, `MOB* -> MOBILE`, else `UNKNOWN`) whenever `source_type IS NULL`.
-3. **`v1.1.0` track filtering (`AssetRepository.findTrack`):** SQL predicates match `(source_type = :sourceType OR (source_type IS NULL AND starts_with(source, ...)))` (and negated prefix check for `UNKNOWN`), ensuring identical query results regardless of whether a row was written by `v1.0.0` or `v1.1.0`.
-4. **R2 event-time safety:** `asset_current` upserts in both versions guard updates with `WHERE (EXCLUDED.observed_at, EXCLUDED.report_id) > (asset_current.observed_at, asset_current.report_id)`, so out-of-order `v1.0.0` writes never overwrite newer `v1.1.0` positions.
+The script as shipped ran at **about 13,400 rows/s**, pauses included: PostgreSQL 16 in a laptop Docker VM, on 2M rows, with the new index in place. That puts **500M rows at about 10–11 hours**. Commit latency dominates, so faster server storage shortens it. Because the script resumes where it stopped, it can also run off-peak over several nights.
 
----
+How it stays out of the way of live traffic:
 
-## 4. Throttled Backfill Strategy (500M-Row `reports` Table)
+- Batches of 5,000 rows, each in its own short transaction. Locks stay brief, WAL is spread out, and autovacuum keeps up.
+- A 50 ms pause between batches. Raise it, or run off-peak, to throttle further.
+- `lock_timeout 2s`: the script gives up rather than wait in a lock queue.
+- `asset_current` is updated one row per transaction, so the backfill never holds a lock that ingest's ordered multi-row upsert needs.
+- Progress notices every 500k rows. `pg_stat_activity` and the ingest rate and p95 on `/actuator/prometheus` show its impact.
 
-Never run a single unbounded `UPDATE reports SET source_type = ... WHERE source_type IS NULL`: on 500M rows it causes massive WAL spikes, replication lag, vacuum bloat, and lock contention.
+## Mixed versions (steps 2–4)
 
-- **Session guardrails per worker:**
-  ```sql
-  SET lock_timeout = '2s';
-  SET statement_timeout = '10s';
-  SET synchronous_commit = local;
-  ```
-- **Keyset pagination by `(observed_at, report_id)`** (uses existing `idx_reports_asset_observed_report` or `ctid` physical page-range scans `WHERE ctid >= '(start_page,0)'::tid AND ctid < '(end_page,0)'::tid` for zero index overhead across full-table backfill):
-  - **Batch size:** `5,000` rows per transaction (or `256`–`512` heap pages per `ctid` slice).
-  - **Idempotent classification:**
-    ```sql
-    UPDATE reports
-    SET source_type = CASE
-        WHEN starts_with(source, 'SAT') THEN 'SATELLITE'
-        WHEN starts_with(source, 'GND') THEN 'GROUND'
-        WHEN starts_with(source, 'MOB') THEN 'MOBILE'
-        ELSE 'UNKNOWN'
-    END
-    WHERE ctid = ANY($1::tid[]) AND source_type IS NULL;
-    ```
-  - **Pacing & autovacuum safety:** Sleep `50–150 ms` between batches; pause automatically if `pg_stat_activity` shows active wait events (`Lock`) or `n_dead_tup` exceeds `5%` of table rows until autovacuum clears dead tuples; run `VACUUM (ANALYZE) reports` periodically during off-peak windows.
-- **Small table (`asset_current`, ~3,000 rows):** Backfill in a single keyset loop of `500` rows/tx (`< 100 ms` total).
+- v1.0.0 writes NULL, which the NOT VALID checks accept.
+- v1.1.0 always derives the type from `source` and ignores a client-sent `sourceType`, so both versions accept the same input.
+- The track filter classifies NULL rows by their `source` prefix.
+- The current position (`asset_current`) is updated in place, and v1.0.0 leaves `source_type` unchanged there. v1.1.0 therefore derives the current position's type from `source` and never serves that column; step 5 corrects the stored value.
 
----
+## Notes
 
-## 5. Per-Step Rollback Procedures
-
-| Stage | Trigger | Rollback Procedure |
-| :--- | :--- | :--- |
-| **Before app rollout** (`V2` failed or aborted) | `CREATE INDEX CONCURRENTLY` failed (`pg_index.indisvalid = false`) or `V2` lock timeout | Drop invalid index (`DROP INDEX CONCURRENTLY IF EXISTS idx_reports_asset_source_type_observed_report;`). If `V2` failed before committing, no schema cleanup is needed; `v1.0.0` remains untouched. |
-| **During `backend-1` canary** (`backend-1` at `v1.1.0`, `backend-2` at `v1.0.0`) | Elevated `5xx`, unexpected rejection spikes, or regression on `backend-1` | Set `BACKEND_1_TAG=1.0.0` in `.env`, run `docker compose up -d --no-build --no-deps backend-1`, wait for `/health`, then `docker compose exec -T nginx nginx -s reload`. Leave `V2` nullable columns in place—`v1.0.0` ignores them safely. |
-| **After full `v1.1.0` rollout** (`backend-1`, `backend-2`, `nginx` at `v1.1.0`) | Post-cutover application regression before contract phase | Revert `BACKEND_1_TAG=1.0.0`, `BACKEND_2_TAG=1.0.0`, `FRONTEND_TAG=1.0.0`, recreate `backend-1` -> reload nginx -> recreate `backend-2` and `nginx`. Do **not** drop `source_type` columns under load; `v1.0.0` remains 100% compatible with the expanded `V2` schema. |
-| **During backfill** | Replication/I/O lag or autovacuum saturation | Stop the backfill runner (`Ctrl-C` / cancel PID); partial progress is safe and resumable because `source_type IS NULL` rows remain valid under `NOT VALID` constraints and `v1.1.0` read fallback. |
+- A **fresh v1.1.0 install** starts at V1 plus V2, so the column stays nullable until `cr1-3-contract.sql` runs (milliseconds on a new database; optional in INSTALL.md (a)). Every row v1.1.0 writes has a value regardless.
+- **Without step 1**, V2 would build the index without `CONCURRENTLY` inside its transaction and block writes for the length of the build: about 1 s at demo scale, hours at 500M.
+- **Bloat:** with the index built first, the backfill also writes index entries. On packed pages its updates are rarely HOT anyway; `REINDEX CONCURRENTLY` afterwards reclaims the space.

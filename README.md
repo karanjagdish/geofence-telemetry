@@ -8,6 +8,9 @@ Real-time geospatial asset tracking and restricted-area alerting system with an 
 - **Database:** PostgreSQL 16 (`postgres:16.6-alpine`) enforcing idempotent ingest (`R1`), event-time ordering (`R2`), single active alert per `(asset_id, zone_id)` (`R3`), atomic `claim`/`release`/`resolve` (`R4`), transactional audit trail (`R5`), bad-input isolation (`R6`), and cross-instance `alert_outbox` SSE fan-out.
 - **Frontend (`frontend/`):** React 18, TypeScript (`strict`), Vite, CSS Modules + WCAG 2.1 AA tokens, TanStack Query, pure HTML5 `<canvas>` map engine with bundled Natural Earth land data (zero external runtime network requests), and fetch-based SSE with `Last-Event-ID` reconnect.
 - **Edge & Delivery (`deploy/`):** Unprivileged Nginx reverse proxy (`:8080`) load-balancing `backend-1` and `backend-2` with unbuffered SSE and `non_idempotent` failover, hardened `linux/amd64` Docker Compose stack, and an air-gapped offline bundle builder.
+- **How the console is served:**
+  - **One port, one origin.** The same nginx that balances the two backends also serves the console's static files on `:8080`. The API and the console therefore share an origin with no CORS, and the topology stays at the four containers the brief asks one command to start. This is the air-gapped stand-in for "static files on S3 behind CloudFront, API behind a load balancer".
+  - **Upgrade by copy, not by restart.** The built files live in a named volume (`console_html`), which the frontend image fills on first start. Upgrading the console is a file copy (`docker compose run --rm console-sync`), like uploading a new build to the bucket. It copies the new hashed assets first and rewrites `index.html` last. nginx, which also carries the API traffic, is never restarted, so a console upgrade drops no requests.
 
 See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/CR-1.md`](docs/CR-1.md), [`docs/RUNBOOK.md`](docs/RUNBOOK.md), [`INSTALL.md`](INSTALL.md), and [`api/openapi.yaml`](api/openapi.yaml) for full design, operations, and contract details.
 
@@ -28,7 +31,7 @@ See [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`docs/CR-1.md`](docs/CR-1.m
 | **R1** | Idempotent ingest (first-accepted wins) | `reports.report_id` primary key + `INSERT ... ON CONFLICT (report_id) DO NOTHING RETURNING report_id` inside `IngestService` | `IngestIntegrationTest` (duplicate + conflicting-payload & parallel batch race tests against PG 16) |
 | **R2** | Event-time ordering (`asset_current` never regresses) | Sorted `pg_advisory_xact_lock(hashtext(asset_id))` + conditional upsert comparing `(observed_at, report_id)` | `IngestIntegrationTest` (out-of-order late pings + multi-threaded same-asset race tests) |
 | **R3** | Single active alert per `(asset_id, zone_id)` & outside-to-inside re-entry | Partial unique index `uq_alerts_active (asset_id, zone_id) WHERE status IN ('OPEN', 'CLAIMED')` + previous-zone transition check under per-asset advisory lock | `IngestIntegrationTest` (duplicate-entry, stay-inside, resolve-then-re-enter, and concurrent entry tests) |
-| **R4** | Atomic alert workflow (`claim` / `release` / `resolve`) & conflict handling | `SELECT ... FOR UPDATE` row lock on `alerts` + strict state/role guards returning `409 ALERT_ALREADY_CLAIMED` / `INVALID_TRANSITION` | `AssetAndAlertWorkflowIntegrationTest` (multi-threaded simultaneous claim race + role-gated release/resolve tests) & Playwright two-context `409` E2E test |
+| **R4** | Atomic alert workflow (`claim` / `release` / `resolve`) & conflict handling | `SELECT ... FOR UPDATE` row lock on `alerts` + strict state/role guards returning `409 ALERT_ALREADY_CLAIMED` / `INVALID_STATE` | `AssetAndAlertWorkflowIntegrationTest` (multi-threaded simultaneous claim race + role-gated release/resolve tests) & Playwright two-context `409` E2E test |
 | **R5** | Transactional audit trail & cross-instance event durability | `alert_audit` and `alert_outbox` inserted in the exact same PostgreSQL transaction as every `alerts` state change | `AssetAndAlertWorkflowIntegrationTest` & `LiveSyncIntegrationTest` (verifies atomic audit rows + `Last-Event-ID` SSE replay) |
 | **R6** | Bad-input isolation without aborting valid batch records | `StrictNdjsonReportValidator` parses each line via raw `JsonNode`, routes invalid lines to `rejected_reports`, and commits valid lines in the same `200 OK` batch | `StrictNdjsonReportValidatorTest` & `IngestIntegrationTest` (mixed valid/malformed/out-of-range/naive-timestamp NDJSON batches) |
 
@@ -50,6 +53,20 @@ Both the zone dataset (`backend/src/main/resources/data/zones.geojson`) and tele
   - **Out-of-order / late reports (`R2`) & re-entry semantics (`R3`):** Sorted `pg_advisory_xact_lock(hashtext(asset_id))` + `(observed_at, report_id)` comparison ensures late pings are archived in `reports` without regressing `asset_current` or raising false alerts; partial unique index `uq_alerts_active` + outside-to-inside transition check prevents duplicate or premature re-alerts after `RESOLVED`.
   - **Contract-valid anomalies:** `(0, 0)` coordinates, negative `speedKn`, `headingDeg >= 360`, and outlier years (`1970`/`2031`) are accepted to preserve exact API totals, flagged via `telemetry.ingest.anomalies` + structured warning logs, and headings are normalized only during `<canvas>` rendering.
 
+**What the recorded feed actually contains.** These are measured: `replay.py` against the bundle, plus a line-by-line scan of `feed.ndjson.gz` ([`docs/evidence/replay.txt`](docs/evidence/replay.txt)).
+
+- **Totals:** 225,748 lines give 215,965 accepted, 8,920 duplicates and 863 rejected; that is 3,000 assets and 253 open alerts. A second full replay accepts 0.
+- **Rejections by code:** 281 `MALFORMED_JSON` (truncated JSON, HTML error pages, `"heartbeat"`, `[1,2,3]`), 222 `INVALID_COORDINATE`, 220 `MISSING_FIELD`, 110 `INVALID_TIMESTAMP` (numeric epoch, naive or unparseable values) and 30 `INVALID_FIELD` (asset ids such as `../../etc/passwd`, `<script>alert(1)</script>`, `AST-1'; DROP TABLE reports;--`, `AST-éè`, lowercase, padded with spaces or 200 characters long).
+- **Conflicting duplicates:** five duplicate `reportId`s carry different coordinates. R1 keeps the first one accepted.
+- **Accepted but odd:**
+  - 9 timestamps with a `+04:00` offset, stored in UTC;
+  - three reports dated 1970 and three dated 2031;
+  - five at `(0, 0)`;
+  - two negative speeds and 35 headings of 360° or more;
+  - 6,109 reports that arrive after a newer one for the same asset. These are stored, but never move the current position.
+- **Sources:** 109,402 `SAT…`, 73,205 `GND…`, 33,141 `MOB…`, 145 with no source and 72 `XYZ…`. The last two count as `UNKNOWN`.
+- **A future timestamp freezes an asset.** `AST-01441` has a report dated 2031, and under R2 (newest event time wins) it stays at that position until a later report arrives. We keep the rule as specified. A plausibility window (for example, rejecting timestamps far in the future) would be a contract change, so it is listed under limitations instead.
+
 ---
 
 ## Developer Quickstart
@@ -68,11 +85,12 @@ Both the zone dataset (`backend/src/main/resources/data/zones.geojson`) and tele
 1. Create a local environment file from the template (never commit `deploy/.env`):
 
 ```bash
-cp deploy/.env.example deploy/.env
-sed -i.bak "s/^JWT_SECRET=.*/JWT_SECRET=$(openssl rand -hex 32)/" deploy/.env && rm deploy/.env.bak
+cp deploy/env.example deploy/.env
+printf 'POSTGRES_PASSWORD=%s\nJWT_SECRET=%s\n' "$(openssl rand -hex 16)" "$(openssl rand -hex 32)" >> deploy/.env
+cp deploy/users.example.json deploy/users.json
 ```
 
-> The backends refuse to start while `JWT_SECRET` still holds the `CHANGE_ME` placeholder, so the second line replaces it with a random 64-character secret. Also set `POSTGRES_PASSWORD` in `deploy/.env`. The default `USERS_FILE=./users.example.json` mounts sample `INGEST`, `OPERATOR`, and `SUPERVISOR` accounts read-only into both backend containers.
+> `env.example` holds no secrets; the second line appends random ones (the backends also refuse the old `CHANGE_ME` placeholder). `deploy/users.json` is git-ignored and mounted read-only into both backends; change its sample `INGEST`, `OPERATOR` and `SUPERVISOR` passwords as you like.
 
 2. Build and start `postgres`, `backend-1`, `backend-2`, and `nginx`:
 
@@ -200,7 +218,7 @@ docker compose -f deploy/docker-compose.yml exec -T backend-1 \
 
 ### 6. Build the Air-Gapped Offline Bundle (`linux/amd64`)
 
-Packages `geofence-backend:<ver>`, `geofence-frontend:<ver>`, and `postgres:16.6-alpine` as compressed `.tar.gz` archives alongside `docker-compose.yml`, `nginx.conf`, `.env.example`, `users.example.json`, `INSTALL.md`, and `SHA256SUMS` into `dist-bundle/` (git-ignored):
+Packages `geofence-backend:<ver>`, `geofence-frontend:<ver>`, and `postgres:16.6-alpine` as compressed `.tar.gz` archives into `dist-bundle/` (git-ignored). Alongside them it copies `docker-compose.yml`, `nginx.conf`, `env.example`, the CR-1 operator scripts `cr1-*.sql`, `users.example.json` and `INSTALL.md`, and generates `SHA256SUMS`. Each run adds one version, so run it once per version:
 
 ```bash
 # Build both v1.0.0 and v1.1.0 into dist-bundle/ for clean-room install & rolling upgrade
@@ -221,38 +239,44 @@ See [`INSTALL.md`](INSTALL.md) for the step-by-step target-host installation and
 # Stop containers and remove the local PostgreSQL volume
 docker compose -f deploy/docker-compose.yml down -v
 
-# Remove temporary local secrets file when finished
-rm -f deploy/.env
+# Remove the local secrets and users files when finished
+rm -f deploy/.env deploy/users.json
 ```
 
 ---
 
 ## Automated Test, Query-Plan & Performance Evidence
 
-Verified against PostgreSQL 16 and the 4-container `linux/amd64` Docker Compose stack:
+Raw output is in [`docs/evidence/`](docs/evidence/). All of it was measured on an Apple Silicon laptop running the `linux/amd64` bundle images under emulation, so a native x86_64 host should do at least as well.
 
-- **Backend (`cd backend && ./gradlew clean check`):** **93 tests, 0 failures** (Spotless formatting, ArchUnit architectural boundary rules, JUnit 5 unit tests for `ZoneGeoJsonNormalizer`/`JtsGeofenceEvaluator`/`StrictNdjsonReportValidator`, and Testcontainers PG 16 concurrency & integration suites covering multi-threaded R1–R6 races, `alert_outbox` `Last-Event-ID` replay, and `MixedVersionCr1IntegrationTest`).
-- **Frontend (`cd frontend && npm run verify`):** **13 test files, 33 Vitest unit/hook/component tests passing**, strict `tsc --noEmit`, ESLint, and production Vite bundle build.
-- **Playwright + `@axe-core/playwright` E2E (`npm run test:e2e`):** **6/6 E2E journeys passing** against the live Compose stack:
-  1. Login & initial canvas rendering of all 12 zones and live assets.
-  2. Alert workflow (`claim -> release -> claim -> resolve`) and two-context `409 ALERT_ALREADY_CLAIMED` conflict recovery.
-  3. Live SSE outage/restore resilience (`/api/v1/live/events` drop + `Last-Event-ID` reconnect without page reload).
-  4. Strict air-gap network audit (`0` external network requests).
-  5. Runtime cleanliness (`0` console errors, `0` uncaught page errors, all main-thread long tasks `< 200 ms`).
-  6. WCAG 2.1 AA `@axe-core/playwright` audit across login, alert queue, and accessible zone-occupancy table.
-- **Throughput & Viewport Read Latency (`scripts/bench.py` on 4-container `linux/amd64` Compose):**
-  - Warm steady-state (40 batches x 500 lines across 4 parallel connections + 200 concurrent normal/antimeridian `bbox` queries): **`12,406–15,021 lines/sec` sustained ingest** (target `>= 2,000 lines/sec`), **`p50 = 15.4–21.5 ms`**, **`p95 = 75.8–95.2 ms`** (target `<= 100 ms`).
-  - Mixed-version `v1.0.0` (`backend-2`) + `v1.1.0` (`backend-1`) steady-state: **`p95 = 70–90 ms`** with **`0` ingest or read errors**.
-- **Clean-Room Air-Gapped Smoke Test (`./scripts/offline_smoke.sh --bundle-dir dist-bundle --purge-images`, network disabled):** Verified all `linux/amd64` archives against `SHA256SUMS`, booted fresh `v1.1.0` with an alternate `users.json` (confirming external `/actuator/prometheus` `404`), and ran a live `v1.0.0 -> v1.1.0` rolling upgrade across **1,212 requests with 0 errors**, verifying **304 `SATELLITE` track rows** including legacy `v1.0.0` records.
+- **Backend (`cd backend && ./gradlew clean check`):** **101 tests, 0 failures**. Spotless, ArchUnit, unit tests, and Testcontainers PostgreSQL 16 suites. These cover the multi-threaded R1–R6 races, `Last-Event-ID` replay, mixed-version CR-1 behaviour, and the CR-1 operator scripts (`Cr1OperatorScriptsIntegrationTest`), which run in order with real `psql`.
+- **Frontend (`cd frontend && npm run verify`):** 13 test files with 33 Vitest tests, strict `tsc`, ESLint, and the production build.
+- **Playwright + `@axe-core/playwright` (`npm run test:e2e`):** six journeys against the live stack:
+  1. login and canvas rendering;
+  2. the alert workflow, including the two-browser `409` conflict;
+  3. SSE drop and `Last-Event-ID` reconnect;
+  4. zero external requests;
+  5. long tasks, console errors and page errors;
+  6. WCAG 2.1 AA.
+- **Replay** ([`replay.txt`](docs/evidence/replay.txt)):
+  - Run 1 at `--speed 5`: **215,965 accepted, 8,920 duplicates, 863 rejected, 0 HTTP errors**.
+  - Run 2 at `--speed max`: **0 accepted**, 224,885 duplicates, 863 rejected, at about 51,000 lines/s.
+- **Console under load** ([`console-long-tasks.txt`](docs/evidence/console-long-tasks.txt)): with e2e test 5 holding the console open for 160 s during the 5x replay, there were **0 long tasks** (≥ 50 ms) and no console or page errors. A control run confirmed the observer records a 150 ms task.
+- **`scripts/bench.py`** ([`bench.txt`](docs/evidence/bench.txt)): **8,579 lines/s** sustained ingest over 4 connections (target ≥ 2,000), with 200 concurrent viewport reads at **p50 18.9 ms and p95 93.3 ms** (target ≤ 100 ms).
+- **Clean-room bundle test** (`./scripts/offline_smoke.sh --bundle-dir dist-bundle --purge-images`, [`offline-smoke.txt`](docs/evidence/offline-smoke.txt)):
+  - Verified every checksum, purged the local images and loaded them from the bundle.
+  - Phase A: ran INSTALL.md (a) with a different users file.
+  - Phase B: ran INSTALL.md (b) and then every step of (c) (expand, backend-1, a rollback and re-upgrade, backend-2, `console-sync`, backfill, contract) under continuous ingest, read and console traffic. Result: **4,161 requests, 0 errors**, ending with `source_type` NOT NULL.
+- **Query plans** ([`query-plans.txt`](docs/evidence/query-plans.txt)): `EXPLAIN (ANALYZE, BUFFERS)` for the viewport, the antimeridian viewport, the live delta, the track with and without `sourceType`, and alert paging, all after replay run 1.
 
 ### Hot-Path PostgreSQL Index & Query-Plan Design
 
-All high-frequency read and write paths are backed by composite B-tree or partial unique indexes defined in `V1__init.sql` and `V2__add_source_type.sql` (avoiding `OFFSET` scans and full-table sorts):
+Every hot path has a supporting index, and none uses `OFFSET`. At this data size (3,000 assets, about 250 alerts), PostgreSQL rightly scans the small tables sequentially: viewport 1–9 ms, live delta 3 ms, alerts page 0.3 ms. The track queries use the asset-leading index (about 1 ms). The indexes take over as the tables grow; the measured plans are in [`docs/evidence/query-plans.txt`](docs/evidence/query-plans.txt).
 
 | Hot Path | Supporting Index | Access Pattern |
 | :--- | :--- | :--- |
 | `GET /api/v1/assets?bbox=...` | `idx_asset_current_lat_lon (lat, lon)` | Index / Bitmap Index Scan on `lat BETWEEN ? AND ?` + `lon` range (or two `OR` ranges across `±180°` for antimeridian viewports); single `JdbcTemplate` SELECT without `@Transactional` wrapper |
-| `GET /api/v1/live/assets?since=...` | `idx_asset_current_updated_at (updated_at)` | Index Range Scan on `updated_at >= ?` for 500 ms delta refreshes |
+| `GET /api/v1/live/assets?since=...` | `idx_asset_current_updated_at (updated_at)` | Range on `updated_at > since − 2 s`. The overlap catches rows whose transaction committed after an earlier poll; the client keys positions by asset, so repeats are harmless. |
 | `GET /api/v1/assets/{id}/track` | `idx_reports_asset_observed_report (asset_id, observed_at, report_id)` | Index Scan ordered by `(observed_at, report_id)` bounded by `LIMIT` |
 | `GET /api/v1/assets/{id}/track?sourceType=...` | `idx_reports_asset_source_type_observed_report (asset_id, source_type, observed_at, report_id)` | Composite Index Scan for post-backfill `source_type` filtering (with `COALESCE`/prefix fallback during `v1.0.0 + v1.1.0` expand window) |
 | `GET /api/v1/alerts` (cursor-paged) | `idx_alerts_opened_at_alert_id (opened_at, alert_id)` | Keyset seek `(opened_at, alert_id) < (?, ?)` — constant-time pagination regardless of depth |
@@ -264,7 +288,7 @@ All high-frequency read and write paths are backed by composite B-tree or partia
 
 In a disconnected production enclave with no public Docker Hub, Maven Central, or npmjs.org access, builds and security patches follow a one-way **high-side mirror promotion** pipeline:
 
-1. **Curated Base Images & Private OCI Registry:** Pin all base images by immutable SHA-256 digest (`eclipse-temurin:21-jre-alpine`, `node:22-alpine`, `nginxinc/nginx-unprivileged:1.27-alpine`, `postgres:16.6-alpine`), scan them on the connected staging enclave (Trivy/Grype + SBOM via Syft), transfer signed OCI tarballs across the air-gap diode, and push into an internal Harbor/Nexus OCI registry.
+1. **Curated Base Images & Private OCI Registry:** The Dockerfiles pin exact releases (`eclipse-temurin:21.0.13.1_2-jdk-alpine` / `-jre-alpine`, `node:22.24.0-alpine`, `nginxinc/nginx-unprivileged:1.27.5-alpine`, `postgres:16.6-alpine`). For the enclave, pin each one further by digest: scan it on the connected staging side (Trivy/Grype + SBOM via Syft), transfer the signed OCI tarball across the air-gap diode, and push it into an internal Harbor/Nexus OCI registry.
 2. **Mirrored Dependency Caches (Gradle & npm):**
    - **Backend:** Mirror the locked Gradle dependency graph (`gradle/verification-metadata.xml` + Gradle offline cache / internal Artifactory Maven proxy) and configure `init.gradle` to resolve exclusively from the internal repository with `--offline` or internal-only URLs.
    - **Frontend:** Commit `package-lock.json` and point `.npmrc` at an internal Verdaccio/Nexus npm proxy (or pre-seeded offline npm cache) so `npm ci --offline` builds deterministically with zero external calls.
@@ -293,6 +317,13 @@ All core application logic (JTS `PreparedGeometry` evaluation, NDJSON validation
 - **Single-node PostgreSQL 16:** Sized for the single-host 2-vCPU / 6-GB deployment model; multi-node HA (Patroni/streaming replication) and automated backup/PITR shipping are left to host operations.
 - **Docker Compose over Kubernetes:** Delivered as hardened Docker Compose with explicit CPU/memory limits and `linux/amd64` tarballs rather than Helm/Kubernetes manifests to keep air-gap bootstrap dependent only on standard Linux tools (`docker`, `docker compose`, `sha256sum`).
 - **Offline Vector Coastline vs. Raster Tile Server:** The `<canvas>` map renders bundled Natural Earth vector land polygons instead of shipping multi-gigabyte MBTiles/raster tiles, keeping the frontend image at ~21 MB and strictly offline.
+- **Delta-poll overlap is a time window.** It assumes an ingest transaction commits within 2 s of stamping `updated_at`. A commit-ordered sequence would remove that assumption.
+- **The `/alerts/{id}/audit` list is capped at 5,000 rows,** following the bounded-list rule. The contract has no field to say that a list was truncated.
+- **Future timestamps are accepted as specified** (see `AST-01441` above). A configurable plausibility window would need a contract change.
+- **Graceful shutdown drains HTTP requests, not SSE streams.** Consoles reconnect with `Last-Event-ID` and replay what they missed, so no event is lost.
+- **On a fresh 1.1.0 install, `source_type` stays nullable until `cr1-3-contract.sql` runs**, because V2 cannot assume v1.0.0 instances are gone. Every row is filled from the first write, and running the contract step makes it NOT NULL.
+- **The 500M-row backfill estimate (10–11 h) is extrapolated from a laptop** at about 13,400 rows/s. It should be re-measured on the target hardware before it is scheduled.
+- **After a console upgrade, nginx keeps its original image.** `console-sync` replaces only the files it serves, and the nginx container itself is recreated whenever convenient.
 - **Static `users.json` & In-Memory Zones:** User credentials are mounted read-only from an external file (never baked into images) rather than backed by LDAP/OIDC, and the 12 reference zones are loaded from `zones.geojson` at startup without a runtime zone-editing API.
 
 ---
@@ -301,7 +332,9 @@ All core application logic (JTS `PreparedGeometry` evaluation, NDJSON validation
 
 ### Tools Used & Spec-First Guardrails
 
-- **Tools used:** **Gemini**, **Gemini Hydrogen**, and **Gemini Neon** — used for upfront architecture review, task decomposition, code/test generation, and PR review under human-led engineering gates.
+- **Tools used:**
+  - **Gemini**, **Gemini Hydrogen** and **Gemini Neon** helped with upfront architecture review, task decomposition, code and test generation, and PR review, under human-led engineering gates.
+  - **Claude Code (Claude Opus 5.5)** did a final review of the release against the API contract and the delivery rules, then made the resulting fixes, which I reviewed and merged as two pull requests. Its commits carry a `Co-Authored-By` trailer.
 - **Plan and commit architecture first:** High-level design trade-offs, invariants (`R1`–`R6`), and non-goals were agreed before writing application code and committed into the repository as [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md), [`AGENTS.md`](AGENTS.md), and [`.agents/rules/`](.agents/rules/) (`01-backend-and-data-integrity.md`, `02-frontend-console.md`, `03-delivery-security-and-git.md`, `04-coding-standards.md`) so every session operated against the same explicit rules.
 - **Vertically testable task slicing:** Work was decomposed into small GitHub issues where every PR required automated verification (real PostgreSQL concurrency tests, Vitest/Playwright E2E, `scripts/bench.py`, or `scripts/offline_smoke.sh`) before merge.
 

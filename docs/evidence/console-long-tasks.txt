@@ -1,0 +1,13 @@
+# Console main-thread long tasks under live load
+
+Playwright e2e test 5 (frontend/e2e/console.spec.ts) signed in as an operator and kept the
+console open for 160 s (E2E_OBSERVE_MS=160000) while replay.py --speed 5 delivered the whole
+feed (run 1 in replay.txt). Result:
+
+  5. Performance & cleanliness -> passed (161 s)
+  long-tasks: observed 160000 ms: 0 long tasks, max 0 ms   (budget: none >= 200 ms)
+  0 console errors, 0 page errors
+
+Observer check: in the same headless Chromium, a 150 ms busy loop scheduled by the page with
+setTimeout was captured as one long task of 150 ms, so the observer does record long tasks.
+(A loop run through Playwright's page.evaluate is not reported: it is not an event-loop task.)
