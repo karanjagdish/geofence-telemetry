@@ -1,0 +1,148 @@
+# EXPLAIN (ANALYZE, BUFFERS) of the API's hot queries, after replay run 1
+# Same predicates, ordering and limits as the repositories; sizes at the end.
+
+Pager usage is off.
+### 1. Viewport: GET /api/v1/assets?bbox=165,30,175,40 (limit 1000)
+                                                                              QUERY PLAN                                                                               
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=478.45..480.96 rows=1001 width=99) (actual time=7.940..8.101 rows=1001 loops=1)
+   Buffers: shared hit=321
+   ->  Sort  (cost=478.45..483.08 rows=1851 width=99) (actual time=7.862..7.898 rows=1001 loops=1)
+         Sort Key: asset_id
+         Sort Method: quicksort  Memory: 305kB
+         Buffers: shared hit=321
+         ->  Seq Scan on asset_current  (cost=0.00..378.00 rows=1851 width=99) (actual time=1.791..5.617 rows=1877 loops=1)
+               Filter: ((lat >= '30'::double precision) AND (lat <= '40'::double precision) AND (lon >= '165'::double precision) AND (lon <= '175'::double precision))
+               Rows Removed by Filter: 1123
+               Buffers: shared hit=318
+ Planning:
+   Buffers: shared hit=211
+ Planning Time: 11.043 ms
+ Execution Time: 8.954 ms
+(14 rows)
+
+### 2. Antimeridian viewport: bbox=175,30,-175,40
+                                                                               QUERY PLAN                                                                                
+-------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=410.43..412.15 rows=688 width=99) (actual time=0.804..0.871 rows=687 loops=1)
+   Buffers: shared hit=318
+   ->  Sort  (cost=410.43..412.15 rows=688 width=99) (actual time=0.803..0.828 rows=687 loops=1)
+         Sort Key: asset_id
+         Sort Method: quicksort  Memory: 117kB
+         Buffers: shared hit=318
+         ->  Seq Scan on asset_current  (cost=0.00..378.00 rows=688 width=99) (actual time=0.064..0.427 rows=687 loops=1)
+               Filter: ((lat >= '30'::double precision) AND (lat <= '40'::double precision) AND ((lon >= '175'::double precision) OR (lon <= '-175'::double precision)))
+               Rows Removed by Filter: 2313
+               Buffers: shared hit=318
+ Planning:
+   Buffers: shared hit=4
+ Planning Time: 0.528 ms
+ Execution Time: 0.951 ms
+(14 rows)
+
+### 3. Live delta: GET /api/v1/live/assets?bbox=-180,-90,180,90&since=<cursor> (2 s overlap)
+                                                                                             QUERY PLAN                                                                                              
+-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=435.82..438.32 rows=1000 width=99) (actual time=2.268..2.489 rows=2447 loops=1)
+   Buffers: shared hit=321
+   InitPlan 2 (returns $1)
+     ->  Result  (cost=0.48..0.49 rows=1 width=8) (actual time=0.227..0.228 rows=1 loops=1)
+           Buffers: shared hit=3
+           InitPlan 1 (returns $0)
+             ->  Limit  (cost=0.28..0.48 rows=1 width=8) (actual time=0.103..0.103 rows=1 loops=1)
+                   Buffers: shared hit=3
+                   ->  Index Only Scan Backward using idx_asset_current_updated_at on asset_current asset_current_1  (cost=0.28..600.78 rows=3000 width=8) (actual time=0.102..0.102 rows=1 loops=1)
+                         Index Cond: (updated_at IS NOT NULL)
+                         Heap Fetches: 0
+                         Buffers: shared hit=3
+   ->  Sort  (cost=435.33..437.83 rows=1000 width=99) (actual time=2.267..2.358 rows=2447 loops=1)
+         Sort Key: asset_current.asset_id
+         Sort Method: quicksort  Memory: 432kB
+         Buffers: shared hit=321
+         ->  Seq Scan on asset_current  (cost=0.00..385.50 rows=1000 width=99) (actual time=0.348..0.816 rows=2447 loops=1)
+               Filter: ((lat >= '-90'::double precision) AND (lat <= '90'::double precision) AND (lon >= '-180'::double precision) AND (lon <= '180'::double precision) AND (updated_at > $1))
+               Rows Removed by Filter: 553
+               Buffers: shared hit=321
+ Planning:
+   Buffers: shared hit=20
+ Planning Time: 2.492 ms
+ Execution Time: 2.946 ms
+(24 rows)
+
+### 4. Track: GET /api/v1/assets/{busiest asset}/track (limit 500)
+                                                                             QUERY PLAN                                                                             
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=265.48..265.66 rows=72 width=55) (actual time=0.962..0.969 rows=75 loops=1)
+   Buffers: shared hit=82
+   ->  Sort  (cost=265.48..265.66 rows=72 width=55) (actual time=0.961..0.964 rows=75 loops=1)
+         Sort Key: observed_at, report_id
+         Sort Method: quicksort  Memory: 34kB
+         Buffers: shared hit=82
+         ->  Bitmap Heap Scan on reports  (cost=4.98..263.26 rows=72 width=55) (actual time=0.644..0.762 rows=75 loops=1)
+               Recheck Cond: ((asset_id)::text = 'AST-00697'::text)
+               Heap Blocks: exact=75
+               Buffers: shared hit=79
+               ->  Bitmap Index Scan on idx_reports_asset_source_type_observed_report  (cost=0.00..4.96 rows=72 width=0) (actual time=0.361..0.361 rows=75 loops=1)
+                     Index Cond: ((asset_id)::text = 'AST-00697'::text)
+                     Buffers: shared hit=4
+ Planning:
+   Buffers: shared hit=29
+ Planning Time: 1.504 ms
+ Execution Time: 1.114 ms
+(17 rows)
+
+### 5. Track with filter: ...?sourceType=SATELLITE (mixed-version predicate)
+                                                                                     QUERY PLAN                                                                                     
+------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=143.96..144.05 rows=36 width=55) (actual time=0.050..0.056 rows=0 loops=1)
+   Buffers: shared hit=6
+   ->  Sort  (cost=143.96..144.05 rows=36 width=55) (actual time=0.031..0.037 rows=0 loops=1)
+         Sort Key: observed_at, report_id
+         Sort Method: quicksort  Memory: 25kB
+         Buffers: shared hit=6
+         ->  Bitmap Heap Scan on reports  (cost=9.23..143.03 rows=36 width=55) (actual time=0.027..0.033 rows=0 loops=1)
+               Recheck Cond: ((((asset_id)::text = 'AST-00697'::text) AND (source_type = 'SATELLITE'::text)) OR (((asset_id)::text = 'AST-00697'::text) AND (source_type IS NULL)))
+               Filter: ((source_type = 'SATELLITE'::text) OR ((source_type IS NULL) AND starts_with((source)::text, 'SAT'::text)))
+               Buffers: shared hit=6
+               ->  BitmapOr  (cost=9.23..9.23 rows=36 width=0) (actual time=0.006..0.012 rows=0 loops=1)
+                     Buffers: shared hit=6
+                     ->  Bitmap Index Scan on idx_reports_asset_source_type_observed_report  (cost=0.00..4.78 rows=36 width=0) (actual time=0.004..0.004 rows=0 loops=1)
+                           Index Cond: (((asset_id)::text = 'AST-00697'::text) AND (source_type = 'SATELLITE'::text))
+                           Buffers: shared hit=3
+                     ->  Bitmap Index Scan on idx_reports_asset_source_type_observed_report  (cost=0.00..4.43 rows=1 width=0) (actual time=0.001..0.001 rows=0 loops=1)
+                           Index Cond: (((asset_id)::text = 'AST-00697'::text) AND (source_type IS NULL))
+                           Buffers: shared hit=3
+ Planning:
+   Buffers: shared hit=3
+ Planning Time: 0.762 ms
+ Execution Time: 0.114 ms
+(22 rows)
+
+### 6. Alerts, second page: GET /api/v1/alerts?status=OPEN&cursor=<100th alert> (limit 100)
+                                                                                                  QUERY PLAN                                                                                                  
+--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=17.40..17.65 rows=101 width=1170) (actual time=0.126..0.136 rows=101 loops=1)
+   Buffers: shared hit=9
+   ->  Sort  (cost=17.40..17.70 rows=118 width=1170) (actual time=0.125..0.129 rows=101 loops=1)
+         Sort Key: opened_at, alert_id
+         Sort Method: quicksort  Memory: 45kB
+         Buffers: shared hit=9
+         ->  Seq Scan on alerts  (cost=0.00..13.34 rows=118 width=1170) (actual time=0.044..0.075 rows=153 loops=1)
+               Filter: (((status)::text = 'OPEN'::text) AND (ROW(opened_at, (alert_id)::text) > ROW('2026-12-16 09:50:39.96264+00'::timestamp with time zone, 'dcad0873-1860-4f4d-a4e9-2050d14b9a91'::text)))
+               Rows Removed by Filter: 100
+               Buffers: shared hit=9
+ Planning:
+   Buffers: shared hit=29
+ Planning Time: 0.294 ms
+ Execution Time: 0.250 ms
+(14 rows)
+
+### Table sizes
+     relname      | n_live_tup 
+------------------+------------
+ alerts           |        253
+ asset_current    |       3000
+ rejected_reports |       1686
+ reports          |     215965
+(4 rows)
+
