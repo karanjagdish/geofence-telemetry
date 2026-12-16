@@ -229,6 +229,23 @@ class LiveSyncIntegrationTest {
                 .containsExactly("AST-002");
         assertThat(deltaResp.getBody().items().get(0).reportId()).isEqualTo("r-live-2b");
 
+        // A slower ingest transaction commits after that cursor was handed out, with updated_at
+        // stamped 1 s before it. The next delta must still return it and keep the cursor.
+        Instant deltaCursor = deltaResp.getBody().cursor();
+        jdbcTemplate.update(
+                "UPDATE asset_current SET updated_at = ?::timestamptz WHERE asset_id = 'AST-003'",
+                deltaCursor.minusSeconds(1).toString());
+        LiveAssetsResponse lateCommit =
+                getLiveAssets(
+                                operatorToken,
+                                "bbox=167.0,30.0,175.0,40.0&since=" + deltaCursor.toString())
+                        .getBody();
+        assertThat(lateCommit).isNotNull();
+        assertThat(lateCommit.items())
+                .extracting(LiveAssetPositionResponse::assetId)
+                .contains("AST-003");
+        assertThat(lateCommit.cursor()).isEqualTo(deltaCursor);
+
         // Antimeridian bbox (minLon > maxLon)
         ResponseEntity<LiveAssetsResponse> antiResp =
                 getLiveAssets(operatorToken, "bbox=175.0,32.0,-175.0,38.0");
