@@ -16,11 +16,13 @@ public class IngestRepository {
     private static final int MAX_RAW_LINE_CHARS = 4096;
     private static final int MAX_DETAIL_CHARS = 512;
 
+    // Lock in key order, not asset_id order: two asset ids can share a hashtext() key, and
+    // string order would then let two batches take the same keys in opposite orders (deadlock).
     private static final String ACQUIRE_ASSET_LOCKS_SQL =
             """
-            SELECT pg_advisory_xact_lock(hashtext(t.asset_id))
-            FROM unnest(?::text[]) WITH ORDINALITY AS t(asset_id, ord)
-            ORDER BY t.ord
+            SELECT pg_advisory_xact_lock(h.lock_key)
+            FROM (SELECT DISTINCT hashtext(t.asset_id) AS lock_key FROM unnest(?::text[]) AS t(asset_id)) h
+            ORDER BY h.lock_key
             """;
 
     private static final String INSERT_REPORTS_SQL =

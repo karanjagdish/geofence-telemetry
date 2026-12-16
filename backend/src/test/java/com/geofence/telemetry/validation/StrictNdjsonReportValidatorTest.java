@@ -132,7 +132,10 @@ class StrictNdjsonReportValidatorTest {
                 "{\"reportId\":12345,\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
                 "{\"reportId\":\"   \",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
                 "{\"reportId\":\"r1\",\"assetId\":12345,\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
-                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"speedKn\":\"fast\"}"
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"speedKn\":\"fast\"}",
+                "{\"reportId\":\"r1\\u0000\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0}",
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"kind\":\"AIR\\u0000\"}",
+                "{\"reportId\":\"r1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":34.5,\"lon\":170.0,\"source\":\"SAT\\u0000\"}"
             })
     void rejectsInvalidAssetIdReportIdAndOptionalFieldTypes(String line) {
         ValidationOutcome outcome = validator.validateLine(5, line);
@@ -215,7 +218,7 @@ class StrictNdjsonReportValidatorTest {
     }
 
     @Test
-    void derivesSourceTypeFromSourcePrefixAndValidatesExplicitSourceType() {
+    void derivesSourceTypeFromSourcePrefixOnly() {
         assertThat(
                         validSourceType(
                                 "{\"reportId\":\"s1\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"SAT-3\"}"))
@@ -239,7 +242,7 @@ class StrictNdjsonReportValidatorTest {
         assertThat(
                         validSourceType(
                                 "{\"reportId\":\"s6\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"source\":\"XYZ-9\",\"sourceType\":\"MOBILE\"}"))
-                .isEqualTo(SourceType.MOBILE);
+                .isEqualTo(SourceType.UNKNOWN);
     }
 
     @ParameterizedTest
@@ -250,9 +253,8 @@ class StrictNdjsonReportValidatorTest {
                 "{\"reportId\":\"s9\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":\"\"}",
                 "{\"reportId\":\"s10\",\"assetId\":\"AST-001\",\"observedAt\":\"2026-11-02T06:00:00Z\",\"lat\":35.0,\"lon\":170.0,\"sourceType\":123}"
             })
-    void rejectsInvalidExplicitSourceType(String line) {
-        ValidationOutcome outcome = validator.validateLine(1, line);
-        assertRejected(outcome, 1, RejectionCode.INVALID_FIELD);
+    void ignoresClientSentSourceTypeAsAnUnknownField(String line) {
+        assertThat(validSourceType(line)).isEqualTo(SourceType.UNKNOWN);
     }
 
     private SourceType validSourceType(String line) {

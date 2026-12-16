@@ -25,6 +25,16 @@ class JwtTokenServiceTest {
     }
 
     @Test
+    void rejectsTemplatePlaceholderSecret() {
+        SecurityProperties props =
+                new SecurityProperties(
+                        "CHANGE_ME_REPLACE_WITH_AT_LEAST_32_BYTE_RANDOM_SECRET", 3600, "unused");
+        assertThatThrownBy(() -> new JwtTokenService(props, objectMapper))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("CHANGE_ME");
+    }
+
+    @Test
     void issuesAndVerifiesHs256Token() {
         Instant now = Instant.parse("2026-11-02T06:00:00Z");
         Clock fixedClock = Clock.fixed(now, ZoneOffset.UTC);

@@ -86,6 +86,8 @@ public class AlertRepository {
             WHERE alert_id = ?
             """;
 
+    // House rule: every list is bounded. 5,000 state changes on one alert is not reachable in
+    // normal use, so the cap only guards against a runaway claim/release loop.
     private static final String SELECT_ALERT_AUDIT_SQL =
             """
             SELECT
@@ -97,6 +99,7 @@ public class AlertRepository {
             FROM alert_audit
             WHERE alert_id = ?
             ORDER BY id ASC
+            LIMIT 5000
             """;
 
     private final JdbcTemplate jdbcTemplate;

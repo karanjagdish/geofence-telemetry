@@ -334,11 +334,6 @@ components:
         speedKn: { type: number, nullable: true }
         headingDeg: { type: number, nullable: true }
         source: { type: string, nullable: true, example: SAT-2 }
-        sourceType:
-          allOf:
-            - $ref: "#/components/schemas/SourceType"
-          nullable: true
-          description: Optional explicit source type. Derived from source prefix (SAT, GND, MOB, else UNKNOWN) when omitted.
     BatchResult:
       type: object
       required: [received, accepted, duplicates, rejected, rejections]

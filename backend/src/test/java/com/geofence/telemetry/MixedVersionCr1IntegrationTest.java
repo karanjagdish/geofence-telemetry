@@ -148,8 +148,8 @@ class MixedVersionCr1IntegrationTest {
         assertThat(v1AssetDetail).isNotNull();
         assertThat(v1AssetDetail.sourceType()).isEqualTo("UNKNOWN");
 
-        // 2. Now send v1.1.0 batch ingest with omitted sourceType, explicit sourceType, and an
-        // invalid sourceType
+        // 2. v1.1.0 ingest always derives sourceType from source; a client-sent sourceType is an
+        // unknown field and is ignored (it neither overrides the derivation nor rejects the line)
         String ndjson =
                 String.join(
                         "\n",
@@ -159,10 +159,8 @@ class MixedVersionCr1IntegrationTest {
 
         BatchResultResponse batchResult = ingestBatch(ndjson);
         assertThat(batchResult.received()).isEqualTo(3);
-        assertThat(batchResult.accepted()).isEqualTo(2);
-        assertThat(batchResult.rejected()).isEqualTo(1);
-        assertThat(batchResult.rejections()).hasSize(1);
-        assertThat(batchResult.rejections().get(0).code()).isEqualTo("INVALID_FIELD");
+        assertThat(batchResult.accepted()).isEqualTo(3);
+        assertThat(batchResult.rejected()).isZero();
 
         // Verify persisted source_type values in both reports and asset_current
         String currentSourceType =
@@ -175,7 +173,8 @@ class MixedVersionCr1IntegrationTest {
                 jdbcTemplate.queryForList(
                         "SELECT source_type FROM reports WHERE asset_id = 'AST-MIX-01' ORDER BY observed_at ASC",
                         String.class);
-        assertThat(persistedReportTypes).containsExactly(null, null, null, "MOBILE", "SATELLITE");
+        assertThat(persistedReportTypes)
+                .containsExactly(null, null, null, "MOBILE", "UNKNOWN", "SATELLITE");
 
         // 3. Verify GET /api/v1/assets, /assets/{id}, and /live/assets expose sourceType
         AssetsPageResponse assetsPage =
@@ -205,10 +204,12 @@ class MixedVersionCr1IntegrationTest {
         assertThat(fullTrack).isNotNull();
         assertThat(fullTrack.items())
                 .extracting(AssetTrackPointResponse::reportId)
-                .containsExactly("v1-sat", "v1-gnd", "v1-unk", "v11-mob", "v11-explicit");
+                .containsExactly(
+                        "v1-sat", "v1-gnd", "v1-unk", "v11-mob", "v11-explicit", "v11-bad");
         assertThat(fullTrack.items())
                 .extracting(AssetTrackPointResponse::sourceType)
-                .containsExactly("SATELLITE", "GROUND", "UNKNOWN", "MOBILE", "SATELLITE");
+                .containsExactly(
+                        "SATELLITE", "GROUND", "UNKNOWN", "MOBILE", "UNKNOWN", "SATELLITE");
 
         AssetTrackResponse satTrack =
                 get(
@@ -219,7 +220,7 @@ class MixedVersionCr1IntegrationTest {
         assertThat(satTrack).isNotNull();
         assertThat(satTrack.items())
                 .extracting(AssetTrackPointResponse::reportId)
-                .containsExactly("v1-sat", "v11-explicit");
+                .containsExactly("v1-sat", "v11-bad");
 
         AssetTrackResponse gndTrack =
                 get(
@@ -252,7 +253,7 @@ class MixedVersionCr1IntegrationTest {
         assertThat(unkTrack).isNotNull();
         assertThat(unkTrack.items())
                 .extracting(AssetTrackPointResponse::reportId)
-                .containsExactly("v1-unk");
+                .containsExactly("v1-unk", "v11-explicit");
 
         // 5. Invalid sourceType query param -> RFC 9457 400 VALIDATION_FAILED
         assertProblem(
@@ -263,6 +264,35 @@ class MixedVersionCr1IntegrationTest {
                 getRaw("/api/v1/assets/AST-MIX-01/track?sourceType=", operatorToken),
                 400,
                 "VALIDATION_FAILED");
+
+        // 6. A v1.0.0 instance moves the current position in place: it updates source but cannot
+        // touch source_type, which still holds SATELLITE from the v1.1.0 write above. v1.1.0
+        // must not trust that stale column for the current position.
+        jdbcTemplate.update(
+                """
+                UPDATE asset_current
+                SET report_id = 'v1-late-gnd', observed_at = '2026-11-02T06:06:00Z'::timestamptz,
+                    source = 'GND-7', updated_at = now()
+                WHERE asset_id = 'AST-MIX-01'
+                """);
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT source_type FROM asset_current WHERE asset_id = 'AST-MIX-01'",
+                                String.class))
+                .isEqualTo("SATELLITE");
+        AssetPositionResponse afterV1Write =
+                get("/api/v1/assets/AST-MIX-01", operatorToken, AssetPositionResponse.class)
+                        .getBody();
+        assertThat(afterV1Write).isNotNull();
+        assertThat(afterV1Write.sourceType()).isEqualTo("GROUND");
+        LiveAssetsResponse liveAfterV1Write =
+                get(
+                                "/api/v1/live/assets?bbox=169.0,34.0,172.0,36.0",
+                                operatorToken,
+                                LiveAssetsResponse.class)
+                        .getBody();
+        assertThat(liveAfterV1Write).isNotNull();
+        assertThat(liveAfterV1Write.items().get(0).sourceType()).isEqualTo("GROUND");
     }
 
     private BatchResultResponse ingestBatch(String ndjsonBody) {

@@ -1,7 +1,5 @@
-# Local assessment brief, raw zip, and deploy-time secrets
+# Local reference material and deploy-time secrets
 docs/candidate-material/
-*Space42*
-*space42*
 *.pdf
 seed-users.sample.json
 **/users.json

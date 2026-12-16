@@ -8,6 +8,7 @@ import com.geofence.telemetry.common.ProblemCode;
 import com.geofence.telemetry.repository.LiveAssetRepository;
 import com.geofence.telemetry.repository.LiveAssetRepository.LiveAssetRow;
 import com.geofence.telemetry.validation.SourceType;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.format.DateTimeParseException;
@@ -20,6 +21,13 @@ public class LiveAssetService {
 
     public static final int DEFAULT_LIMIT = 3000;
     public static final int MAX_LIMIT = 5000;
+
+    // updated_at is stamped when an ingest batch starts but becomes visible at commit, so a row
+    // can commit with updated_at below a cursor already handed out. Re-reading a short window
+    // catches it; clients key positions by asset, so repeats are harmless.
+    // shortcut: assumes ingest transactions commit within 2 s; a commit-ordered sequence would
+    // remove the assumption.
+    static final Duration DELTA_OVERLAP = Duration.ofSeconds(2);
 
     private final LiveAssetRepository liveAssetRepository;
     private final ObjectMapper objectMapper;
@@ -41,7 +49,7 @@ public class LiveAssetService {
                         bbox.minLat(),
                         bbox.maxLon(),
                         bbox.maxLat(),
-                        since,
+                        since == null ? null : since.minus(DELTA_OVERLAP),
                         limit + 1);
         boolean truncated = rows.size() > limit;
         List<LiveAssetRow> boundedRows = truncated ? rows.subList(0, limit) : rows;
@@ -63,12 +71,16 @@ public class LiveAssetService {
                             row.speedKn(),
                             row.headingDeg(),
                             row.source(),
-                            SourceType.resolve(row.sourceType(), row.source()).name(),
+                            SourceType.fromSource(row.source())
+                                    .name(), // see AssetService.toPositionView
                             parseZoneIds(row.zoneIdsJson()),
                             row.updatedAt()));
         }
 
         Instant cursor = maxUpdatedAt != null ? maxUpdatedAt : (since != null ? since : serverTime);
+        if (since != null && cursor.isBefore(since)) {
+            cursor = since; // overlap rows alone must not move the cursor backwards
+        }
         boolean snapshot = since == null;
         return new LiveAssetsPage(serverTime, cursor, snapshot, List.copyOf(items), truncated);
     }

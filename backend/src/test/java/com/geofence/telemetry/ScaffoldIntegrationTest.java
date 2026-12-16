@@ -9,6 +9,8 @@ import com.geofence.telemetry.controller.dto.LoginRequest;
 import com.geofence.telemetry.controller.dto.LoginResponse;
 import java.util.List;
 import java.util.Map;
+import javax.sql.DataSource;
+import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -73,6 +75,10 @@ class ScaffoldIntegrationTest {
 
     @Autowired private ObjectMapper objectMapper;
 
+    @Autowired private Flyway flyway;
+
+    @Autowired private DataSource dataSource;
+
     @BeforeEach
     void configureHttpClient() {
         restTemplate.getRestTemplate().setRequestFactory(new JdkClientHttpRequestFactory());
@@ -97,6 +103,13 @@ class ScaffoldIntegrationTest {
         public Map<String, String> boomProbe() {
             throw new IllegalStateException("SELECT password_hash FROM internal_secrets");
         }
+    }
+
+    @Test
+    void flywayLockTimeoutStaysOnFlywaysOwnConnection() {
+        assertThat(flyway.getConfiguration().getInitSql()).contains("lock_timeout");
+        assertThat(flyway.getConfiguration().getDataSource()).isNotSameAs(dataSource);
+        assertThat(jdbcTemplate.queryForObject("SHOW lock_timeout", String.class)).isEqualTo("0");
     }
 
     @Test

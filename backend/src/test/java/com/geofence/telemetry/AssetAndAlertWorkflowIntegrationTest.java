@@ -666,6 +666,28 @@ class AssetAndAlertWorkflowIntegrationTest {
         assertThat(claimedOutboxCount).isEqualTo(1);
     }
 
+    @Test
+    void apiTimestampsAreIsoUtcWithExactlyThreeFractionalDigits() throws Exception {
+        ingestBatch(reportJson("r-ts-1", "AST-TS", "2026-11-02T06:00:00Z", 38.3, 168.4));
+
+        JsonNode asset =
+                objectMapper.readTree(getRaw("/api/v1/assets/AST-TS", operatorToken).getBody());
+        assertThat(asset.path("observedAt").asText()).isEqualTo("2026-11-02T06:00:00.000Z");
+
+        String alertId =
+                jdbcTemplate.queryForObject(
+                        "SELECT alert_id FROM alerts WHERE asset_id = 'AST-TS'", String.class);
+        JsonNode claimed =
+                objectMapper.readTree(
+                        postRaw("/api/v1/alerts/" + alertId + "/claim", operatorToken, null)
+                                .getBody());
+        String millisUtc = "\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z";
+        assertThat(claimed.path("openedAt").asText()).matches(millisUtc);
+        assertThat(claimed.path("claimedAt").asText()).matches(millisUtc);
+        assertThat(claimed.path("triggerObservedAt").asText())
+                .isEqualTo("2026-11-02T06:00:00.000Z");
+    }
+
     private int countAuditRows(String alertId) {
         Integer count =
                 jdbcTemplate.queryForObject(

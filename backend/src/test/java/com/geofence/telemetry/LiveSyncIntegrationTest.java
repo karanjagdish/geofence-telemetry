@@ -192,6 +192,11 @@ class LiveSyncIntegrationTest {
         assertThat(ast2.source()).isNull();
         assertThat(ast2.zoneIds()).isEmpty();
 
+        // The API cursor has millisecond precision while updated_at keeps microseconds, so rows
+        // from the cursor's own millisecond may repeat (clients key by asset). Age the snapshot
+        // rows so "nothing changed since the cursor" is deterministic.
+        jdbcTemplate.update("UPDATE asset_current SET updated_at = updated_at - interval '1 hour'");
+
         // Delta query with cursor -> empty
         ResponseEntity<LiveAssetsResponse> emptyDelta =
                 getLiveAssets(
@@ -223,6 +228,23 @@ class LiveSyncIntegrationTest {
                 .extracting(LiveAssetPositionResponse::assetId)
                 .containsExactly("AST-002");
         assertThat(deltaResp.getBody().items().get(0).reportId()).isEqualTo("r-live-2b");
+
+        // A slower ingest transaction commits after that cursor was handed out, with updated_at
+        // stamped 1 s before it. The next delta must still return it and keep the cursor.
+        Instant deltaCursor = deltaResp.getBody().cursor();
+        jdbcTemplate.update(
+                "UPDATE asset_current SET updated_at = ?::timestamptz WHERE asset_id = 'AST-003'",
+                deltaCursor.minusSeconds(1).toString());
+        LiveAssetsResponse lateCommit =
+                getLiveAssets(
+                                operatorToken,
+                                "bbox=167.0,30.0,175.0,40.0&since=" + deltaCursor.toString())
+                        .getBody();
+        assertThat(lateCommit).isNotNull();
+        assertThat(lateCommit.items())
+                .extracting(LiveAssetPositionResponse::assetId)
+                .contains("AST-003");
+        assertThat(lateCommit.cursor()).isEqualTo(deltaCursor);
 
         // Antimeridian bbox (minLon > maxLon)
         ResponseEntity<LiveAssetsResponse> antiResp =
