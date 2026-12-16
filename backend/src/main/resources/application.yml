@@ -14,6 +14,12 @@ spring:
   flyway:
     enabled: true
     locations: classpath:db/migration
+    # A migration that waits on a long transaction makes every later query queue behind it;
+    # fail fast instead (the container restarts and retries). Setting user/password gives
+    # Flyway its own connection, so this session setting never reaches the app pool.
+    init-sqls: SET lock_timeout = '5s'
+    user: ${spring.datasource.username}
+    password: ${spring.datasource.password}
   jackson:
     serialization:
       write-dates-as-timestamps: false
