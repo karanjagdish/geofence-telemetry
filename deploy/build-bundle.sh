@@ -91,7 +91,8 @@ save_image_archive "${POSTGRES_IMAGE}" "${BUNDLE_DIR}/postgres-16.6-alpine.tar.g
 echo "==> Copying deployment manifests"
 cp "${SCRIPT_DIR}/docker-compose.yml" "${BUNDLE_DIR}/docker-compose.yml"
 cp "${SCRIPT_DIR}/nginx.conf" "${BUNDLE_DIR}/nginx.conf"
-cp "${SCRIPT_DIR}/.env.example" "${BUNDLE_DIR}/.env.example"
+cp "${SCRIPT_DIR}/env.example" "${BUNDLE_DIR}/env.example"
+cp "${SCRIPT_DIR}"/sql/cr1-*.sql "${BUNDLE_DIR}/"
 cp "${SCRIPT_DIR}/users.example.json" "${BUNDLE_DIR}/users.example.json"
 cp "${REPO_ROOT}/INSTALL.md" "${BUNDLE_DIR}/INSTALL.md"
 
