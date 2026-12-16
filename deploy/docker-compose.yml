@@ -149,16 +149,18 @@ services:
       - no-new-privileges:true
     volumes:
       - console_html:/console
-    # Assets first, then index.html by atomic rename, so a browser that loads the new
-    # index.html always finds its hashed assets; old assets stay for open sessions.
+    # New hashed assets first, then index.html, so a browser that loads the new index.html
+    # always finds its assets; old assets stay for open sessions. Runs as the image's
+    # unprivileged user, which owns only these two paths in the volume (the volume root and
+    # nginx's own 50x.html belong to root), so index.html is rewritten in place through a
+    # redirect (cp would try to unlink it first, which needs the root-owned directory).
     entrypoint:
       - sh
       - -ec
       - |
         cd /usr/share/nginx/html
-        for f in *; do [ "$$f" = index.html ] || cp -R "$$f" /console/; done
-        cp index.html /console/.index.html.new
-        mv /console/.index.html.new /console/index.html
+        cp -R assets/. /console/assets/
+        cat index.html > /console/index.html
         echo "console updated to geofence-frontend:${FRONTEND_TAG:-1.1.0}"
     logging: *default-logging
 
