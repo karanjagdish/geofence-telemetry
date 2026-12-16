@@ -264,6 +264,35 @@ class MixedVersionCr1IntegrationTest {
                 getRaw("/api/v1/assets/AST-MIX-01/track?sourceType=", operatorToken),
                 400,
                 "VALIDATION_FAILED");
+
+        // 6. A v1.0.0 instance moves the current position in place: it updates source but cannot
+        // touch source_type, which still holds SATELLITE from the v1.1.0 write above. v1.1.0
+        // must not trust that stale column for the current position.
+        jdbcTemplate.update(
+                """
+                UPDATE asset_current
+                SET report_id = 'v1-late-gnd', observed_at = '2026-11-02T06:06:00Z'::timestamptz,
+                    source = 'GND-7', updated_at = now()
+                WHERE asset_id = 'AST-MIX-01'
+                """);
+        assertThat(
+                        jdbcTemplate.queryForObject(
+                                "SELECT source_type FROM asset_current WHERE asset_id = 'AST-MIX-01'",
+                                String.class))
+                .isEqualTo("SATELLITE");
+        AssetPositionResponse afterV1Write =
+                get("/api/v1/assets/AST-MIX-01", operatorToken, AssetPositionResponse.class)
+                        .getBody();
+        assertThat(afterV1Write).isNotNull();
+        assertThat(afterV1Write.sourceType()).isEqualTo("GROUND");
+        LiveAssetsResponse liveAfterV1Write =
+                get(
+                                "/api/v1/live/assets?bbox=169.0,34.0,172.0,36.0",
+                                operatorToken,
+                                LiveAssetsResponse.class)
+                        .getBody();
+        assertThat(liveAfterV1Write).isNotNull();
+        assertThat(liveAfterV1Write.items().get(0).sourceType()).isEqualTo("GROUND");
     }
 
     private BatchResultResponse ingestBatch(String ndjsonBody) {

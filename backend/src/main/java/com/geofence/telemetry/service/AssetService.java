@@ -107,7 +107,9 @@ public class AssetService {
                 row.speedKn(),
                 row.headingDeg(),
                 row.source(),
-                SourceType.resolve(row.sourceType(), row.source()).name(),
+                // asset_current is updated in place and v1.0.0 updates source without source_type,
+                // so the stored column can be stale; derive from source instead.
+                SourceType.fromSource(row.source()).name(),
                 parseZoneIds(row.zoneIdsJson()),
                 row.updatedAt());
     }

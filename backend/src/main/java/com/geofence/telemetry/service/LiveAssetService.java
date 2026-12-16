@@ -63,7 +63,8 @@ public class LiveAssetService {
                             row.speedKn(),
                             row.headingDeg(),
                             row.source(),
-                            SourceType.resolve(row.sourceType(), row.source()).name(),
+                            SourceType.fromSource(row.source())
+                                    .name(), // see AssetService.toPositionView
                             parseZoneIds(row.zoneIdsJson()),
                             row.updatedAt()));
         }
