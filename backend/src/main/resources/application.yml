@@ -20,6 +20,9 @@ spring:
     init-sqls: SET lock_timeout = '5s'
     user: ${spring.datasource.username}
     password: ${spring.datasource.password}
+  lifecycle:
+    # Finish in-flight requests on stop, inside Docker's default 10 s stop timeout.
+    timeout-per-shutdown-phase: 8s
   jackson:
     serialization:
       write-dates-as-timestamps: false
@@ -32,6 +35,7 @@ spring:
 
 server:
   port: ${SERVER_PORT:8080}
+  shutdown: graceful
   tomcat:
     max-swallow-size: 10MB
   error:
