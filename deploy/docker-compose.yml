@@ -46,7 +46,7 @@ services:
     logging: *default-logging
 
   backend-1:
-    image: geofence-backend:${BACKEND_1_TAG:-1.0.0}
+    image: geofence-backend:${BACKEND_1_TAG:-1.1.0}
     build:
       context: ../backend
       dockerfile: Dockerfile
@@ -76,7 +76,7 @@ services:
     logging: *default-logging
 
   backend-2:
-    image: geofence-backend:${BACKEND_2_TAG:-1.0.0}
+    image: geofence-backend:${BACKEND_2_TAG:-1.1.0}
     build:
       context: ../backend
       dockerfile: Dockerfile
@@ -106,7 +106,7 @@ services:
     logging: *default-logging
 
   nginx:
-    image: geofence-frontend:${FRONTEND_TAG:-1.0.0}
+    image: geofence-frontend:${FRONTEND_TAG:-1.1.0}
     build:
       context: ../frontend
       dockerfile: Dockerfile
@@ -123,6 +123,9 @@ services:
       - "${HTTP_PORT:-8080}:8080"
     volumes:
       - ./nginx.conf:/etc/nginx/conf.d/default.conf:ro
+      # Console files live in a volume, filled from this image on first start. Upgrades copy
+      # new files in with console-sync, so nginx is never recreated and no request drops.
+      - console_html:/usr/share/nginx/html
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8080/ >/dev/null || exit 1"]
       interval: 10s
@@ -136,5 +139,29 @@ services:
           memory: 256m
     logging: *default-logging
 
+  # One-shot tool, not started by `up`: docker compose run --rm console-sync
+  # copies the console from geofence-frontend:${FRONTEND_TAG} into the live volume.
+  console-sync:
+    image: geofence-frontend:${FRONTEND_TAG:-1.1.0}
+    platform: linux/amd64
+    profiles: ["tools"]
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - console_html:/console
+    # Assets first, then index.html by atomic rename, so a browser that loads the new
+    # index.html always finds its hashed assets; old assets stay for open sessions.
+    entrypoint:
+      - sh
+      - -ec
+      - |
+        cd /usr/share/nginx/html
+        for f in *; do [ "$$f" = index.html ] || cp -R "$$f" /console/; done
+        cp index.html /console/.index.html.new
+        mv /console/.index.html.new /console/index.html
+        echo "console updated to geofence-frontend:${FRONTEND_TAG:-1.1.0}"
+    logging: *default-logging
+
 volumes:
   postgres_data:
+  console_html:
